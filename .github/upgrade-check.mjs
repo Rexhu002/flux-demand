@@ -278,23 +278,28 @@ async function checkResumeUpgrade(){
   const file=join(scratch,'resume.sqlite'),company='default',url='https://local.test';
   const reader={id:'previous',token:crypto.randomUUID(),company,label:'接续演练',demandIds:['1'],decisionIndex:true,
     actions:['project.context.read','project.memory.read','project.memory.lookup']};
+  const writer={id:'drafts',token:crypto.randomUUID(),company,label:'交接演练',demandIds:['1'],
+    actions:['project.context.read','memory.propose']};
+  const inbox='/api/agent/v1/observations';
   const settings={FLOWDESK_OWNER_SUBJECT:admin.subject,FLOWDESK_PROXY_KEY:'fixture'};
   const visit=async(dir,run)=>{
-    const env={...settings,FLOWDESK_AGENT_CONNECTORS:JSON.stringify([reader])};
+    const env={...settings,FLOWDESK_AGENT_CONNECTORS:JSON.stringify([reader,writer])};
     const {agentApi}=await import(pathToFileURL(join(dir,'server/agent.mjs')));
     const {projectClient}=await import(pathToFileURL(join(dir,'adapters/project/client.mjs')));
     const h=await open(dir,file,env);
-    const client=projectClient({url,company,token:reader.token},(u,o)=>agentApi(new Request(u,o),h.db,env));
-    try{await run(h.api,client);}finally{h.close();}
+    const client=app=>projectClient({url,company,token:app.token},(u,o)=>agentApi(new Request(u,o),h.db,env));
+    try{await run(h.api,client(reader),client(writer));}finally{h.close();}
   };
-  const enable=async api=>{
-    const path='/api/agent/v1/connectors',{connectors:[{generation}]}=await api(path);
-    await api(path,{connector:reader.id,generation,enabled:true});
+  const enable=async(api,app=reader)=>{
+    const path='/api/agent/v1/connectors',{connectors}=await api(path);
+    const {generation}=connectors.find(c=>c.id===app.id);
+    await api(path,{connector:app.id,generation,enabled:true});
   };
-  let decisions;
+  let decisions,preview,receipt;
   await visit(oldDir,async(api,client)=>{
     await api('/api/workspace',{revision:0,changes:[{c:'demands',k:'1',v:{...demand,owner:''}}]});
     await enable(api);
+    await enable(api,writer);
     const journal='/api/project-memory?id=1';
     const {version}=await api(journal+'&view=versions');
     for(const [kind,text] of [['decision','暂缓调整'],['blocker','等待验证']])
@@ -307,21 +312,46 @@ async function checkResumeUpgrade(){
     await assert.rejects(client.resume('1'),{status:403});
   });
   reader.resumeIndex=true;
-  await visit(newDir,async(api,client)=>{
+  await visit(newDir,async(api,client,publisher)=>{
     await assert.rejects(client.resume('1'),{status:401});
     await enable(api);
-    assert.equal((await client.resume('1')).counts.blocker,1);
+    const reading=await client.resume('1');
+    assert.equal(reading.counts.blocker,1);
+    preview=await publisher.prepareCapture('1',{demandId:'1',basis:reading,type:'discussion',
+      risk:'需要复核范围',next:'安排复盘'});
+    receipt=await publisher.submitCapture('1',preview);
+    assert.equal((await client.resume('1')).revision,reading.revision);
+    await api(inbox+'/'+receipt.items[0].id+'/decision',{decision:'accept',demandVersion:preview.demandVersion,
+      kind:'hypothesis',text:'人工调整后的范围'});
   });
   await visit(oldDir,async(api,client)=>{
     await assert.rejects(client.decisions('1'),{status:401});
     await enable(api);
     assert.deepEqual((await client.decisions('1')).items,decisions.items);
+    // The legacy fixture has an SID and history but no queryable experiment.
+    // The old context omits these notes. Check its actual project journal.
+    assert.equal((await client.context('1')).experiment,null);
+    const approved=(await api('/api/project-memory?id=1')).items.find(n=>n.text==='人工调整后的范围');
+    assert.equal(approved.origin.kind,'agent');
+    assert.equal(approved.segment,preview.segment);
+    const queue=await api(inbox+'?demandId=1');
+    assert.equal(queue.count,1);
+    assert.equal(queue.items[0].id,receipt.items[1].id);
+    assert.equal(queue.items[0].origin,'agent');
+    await api(inbox+'/'+receipt.items[1].id+'/decision',{decision:'ignore',demandVersion:preview.demandVersion});
   });
-  await visit(newDir,async(api,client)=>{
+  await visit(newDir,async(api,client,publisher)=>{
     await assert.rejects(client.resume('1'),{status:401});
     await enable(api);
-    assert.deepEqual((await client.resume('1')).items.map(n=>n.text),['等待验证','暂缓调整']);
+    const items=(await client.resume('1')).items;
+    assert.deepEqual(items.map(n=>n.text),['等待验证','暂缓调整','人工调整后的范围']);
+    assert.equal(items[2].capture.tag,receipt.tag);
+    const checked=await publisher.captureStatus('1',receipt.ref);
+    assert.deepEqual(checked.items.map(n=>n.status),['accepted','ignored']);
+    assert.deepEqual(await publisher.submitCapture('1',preview),checked);
+    assert.equal((await api(inbox+'?demandId=1')).count,0);
   });
+  console.log('PASS approved hypothesis, pending queue and ignored slot survive rollback without re-queuing');
   console.log('PASS previous decision reader, resume opt-in, rollback consent and re-upgrade');
 }
 try{

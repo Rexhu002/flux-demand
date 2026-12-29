@@ -148,5 +148,47 @@ async function rehearseResume({url,owner,apps,result:analysis}){
   }
   console.log('PASS 仅用项目编号找回记录。未改变实验配置或实际投放。');
 }
+// Only the disposable fixture simulates the reviewer. The real CLI has no
+// approval command. The second reader has no access to pending excerpts.
+async function rehearseCapture({url,owner,client:writer,apps,result}){
+  const id='1001',project=()=>projectClient({url,company:'default',token:apps.evidenceReader}).resume(id);
+  const missing=result.qualityChecks.find(c=>c.key==='missing').value;
+  const inbox=()=>owner('/api/agent/v1/observations?demandId='+id);
+  const before=await project(),start=await inbox();
+  const proposal=await writer.prepareCapture(id,{demandId:id,type:'analysis',notes:[
+    '只留在本机的草稿',
+    '风险：仍有 '+missing+' 条未关联线索，可能影响有效率比较',
+    '下一步：按版位再核对'
+  ].join('\n')});
+  assert.deepEqual(await inbox(),start);
+  console.log('模拟项目 '+proposal.title+' · 第 '+proposal.segment+' 段');
+  console.log('本地预览',Object.values(proposal.parts).join(' / '));
+  const sent=await writer.submitCapture(id,proposal);
+  assert.deepEqual(await writer.submitCapture(id,proposal),sent);
+  assert.deepEqual(await project(),before);
+  const pending=await inbox();
+  assert.equal(pending.count,start.count+2);
+  assert.ok(!JSON.stringify(pending).includes('只留在本机'));
+  console.log('发送两次只新增 2 条待收录。共享记忆未变化。');
+  for(const {slot,id:ticket} of sent.items){
+    const {demandVersion}=pending.items.find(n=>n.id===ticket);
+    const change=slot==='risk'?{decision:'accept',kind:'hypothesis',text:'先核对 '+missing+' 条未关联线索的影响'}:{decision:'ignore'};
+    await owner('/api/agent/v1/observations/'+ticket+'/decision',{demandVersion,...change});
+  }
+  const checked=await writer.captureStatus(id,sent.ref);
+  assert.deepEqual(checked.items.map(i=>i.status),['accepted','ignored']);
+  assert.equal((await inbox()).count,start.count);
+  assert.equal((await owner('/api/workspace')).revision,1);
+  const next=await project(),found=next.items.find(i=>i.capture?.tag===checked.tag);
+  assert.equal(next.counts.decision,0);
+  assert.equal(found?.category,'hypothesis');
+  assert.equal(found.generated,true);
+  assert.equal(found.capture.editedAtIntake,true);
+  assert.equal(found.text,'先核对 '+missing+' 条未关联线索的影响');
+  assert.doesNotMatch(JSON.stringify(next),/按版位再核对|可能影响有效率比较/);
+  console.log('管理员改写收录 1 条，忽略 1 条。');
+  console.log('换客户端只给编号，读到 AI 待验证假设「'+found.text+'」。');
+  console.log('PASS 未创建正式决定，未修改实验或流量。');
+}
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))
-  await rehearseProject(process.argv.includes('--resume')?rehearseResume:undefined);
+  await rehearseProject(process.argv.includes('--capture')?rehearseCapture:process.argv.includes('--resume')?rehearseResume:undefined);

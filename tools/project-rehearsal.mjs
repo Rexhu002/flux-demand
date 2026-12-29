@@ -72,7 +72,7 @@ export async function copyRuntime(base,ui,dest,{persistent=false}={}){
   const srv=await directory('server',/^[a-z0-9-]+\.mjs$/);
   await directory('drizzle',/^\d+_[a-z0-9_]+\.sql$/);
   await directory('scripts',/^(web-assets|baseline)\.mjs$/);
-  await directory('adapters/project',/^(client|contract)\.mjs$/);
+  await directory('adapters/project',/^(client|contract|capture|capture-contract)\.mjs$/);
   if(declared.has('!adapters/workspace/client.mjs'))
     await directory('adapters/workspace',/^client\.mjs$/);
   await directory('dist',/^[a-z0-9-]+\.(?:js|css|html)$/,ui);

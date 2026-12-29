@@ -1,3 +1,4 @@
+import {projectCapture,captureOrigin} from './agent-capture.mjs';
 import {visibilityPrincipal} from './visibility.mjs';
 import {memoryAssociations,memoryStatements,memoryWatchProjection,memoryWatch} from './project-memory.mjs';
 import '../dist/memory-recovery.js';
@@ -11,6 +12,15 @@ export function agentMemoryChannel({agentOnly,agentFail,agentMissing,agentConfli
   const invalid=()=>agentFail(422,'请核对项目、来源、记录类型及 1 至 500 字摘要');
   const valid=(kind,text)=>typeof kind==='string'&&Object.hasOwn(globalThis.FlowMemory.intakeKinds,kind)&&
     typeof text==='string'&&!!text.trim()&&text.length<=500&&!/[\x00-\x08\x0b-\x1f\x7f]/.test(text);
+  // Single observations and multi-part drafts share the same retention
+  // and quota. Replays are checked before applying this admission window.
+  const maxPending=100;
+  const capacity=`SELECT count(*) FROM project_inbox WHERE company=? AND demand_id=? AND state='pending' AND expires_at>${agentNow}`;
+  function admission(occurred){
+    const now=Date.now();
+    if(occurred>now+300000||occurred<=now-86400000)agentFail(410,'来源已过期或时间异常');
+    return {received:new Date(now).toISOString(),expiry:new Date(Math.min(now,occurred)+7*86400000).toISOString()};
+  }
   const principal=ctx=>visibilityPrincipal(ctx.actor);
   function pending(ctx,id){
     const apps=ctx.apps.filter(enabled);
@@ -46,10 +56,12 @@ export function agentMemoryChannel({agentOnly,agentFail,agentMissing,agentConfli
       (params.getAll('origin').length!==1||!['message','agent','system'].includes(origin)))invalid();
     const base=pending(ctx,id);
     if(origin){base.sql+=' AND p.source_kind=?';base.args.push(origin);}
+    // Parts from one capture have the same timestamp. Preserve insertion
+    // order for that tie, not the order of their randomly allocated IDs.
     const items=await query(ctx.db,`SELECT p.id,p.label,p.kind,p.excerpt text,p.segment,p.source_kind origin,
         p.occurred_at occurredAt,p.expires_at expiresAt,t.record_version demandVersion,
         p.demand_version<>t.record_version changed,count(*) OVER() total ${base.sql}
-      ORDER BY p.received_at,p.id LIMIT 20`,base.args);
+      ORDER BY p.received_at,p.rowid LIMIT 20`,base.args);
     // Human review only. Never include note metadata in connector receipts.
     const scope=readable(ctx,id);
     const notes=await memoryAssociations(ctx.db,`m.company=? AND m.demand=? AND EXISTS(SELECT 1 ${scope.sql} AND d.record_version=?)`,
@@ -111,21 +123,19 @@ export function agentMemoryChannel({agentOnly,agentFail,agentMissing,agentConfli
       return receipt((await get(ctx,saved[0].id)).p);
     }
     const prior=await replay();if(prior)return prior;
-    const now=Date.now();
-    if(occurred>now+300000||occurred<=now-86400000)agentFail(410,'来源已过期或时间异常');
-    const uuid=crypto.randomUUID(),expiry=new Date(Math.min(now,occurred)+7*86400000).toISOString();
+    const uuid=crypto.randomUUID(),{received,expiry}=admission(occurred);
     const auth=agentSourceGuard(company,app),scope=readable(ctx,id);
     const [result]=await db.batch([db.prepare(`INSERT INTO project_inbox(company,id,connector,generation,label,event_key,
       source_key,input_hash,source_kind,occurred_at,received_at,expires_at,demand_id,demand_version,segment,kind,excerpt)
       SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? ${scope.sql} AND d.record_version=?${auth.sql}
-      AND (SELECT count(*) FROM project_inbox WHERE company=? AND demand_id=? AND state='pending' AND expires_at>${agentNow})<100
+      AND (${capacity})<${maxPending}
       ON CONFLICT DO NOTHING`).bind(company,uuid,app.id,app.generation,app.label,key,sourceKey,hash,source.kind,
-      new Date(occurred).toISOString(),new Date(now).toISOString(),expiry,id,row.version,segmentAt(row,occurred),
+      new Date(occurred).toISOString(),received,expiry,id,row.version,segmentAt(row,occurred),
       kind,text.trim(),...scope.args,row.version,...auth.args,company,id)]);
     if(result.meta.changes)return receipt({id:uuid,state:'pending',expires_at:expiry},201);
     const other=await replay();if(other)return other;
     if((await query(db,`SELECT 1 FROM project_inbox WHERE company=? AND demand_id=? AND state='pending'
-       AND expires_at>${agentNow} LIMIT 1 OFFSET 99`,[company,id])).length)agentFail(429,'此项目待收录条目已达上限');
+       AND expires_at>${agentNow} LIMIT 1 OFFSET ${maxPending-1}`,[company,id])).length)agentFail(429,'此项目待收录条目已达上限');
     agentConflict();
   }
   async function decide(ctx,id,body){
@@ -191,6 +201,8 @@ export function agentMemoryChannel({agentOnly,agentFail,agentMissing,agentConfli
       const next=model.evolve(prior,command,{at,author,...row.watch,segment:p.segment,personal:false});
       next.recordedSegment=current;
       next[body.resolution?'verificationOrigin':'origin']=recovery.source(original,input);
+      const capture=captureOrigin(p);
+      if(capture)next.origin.capture=capture;
       const writes=memoryStatements(db,{company,id:Number(p.demand_id),next,actor,principal:who,author,
         hash,eventId,nonce,legacy:row.legacy,condition,bindings});
       // The receipt follows the exact nonce of this successful insert, even
@@ -210,6 +222,9 @@ export function agentMemoryChannel({agentOnly,agentFail,agentMissing,agentConfli
     const match=/^observations\/([a-f0-9-]{36})(?:\/(decision))?$/.exec(route);
     if(ctx.service){
       if(!enabled(ctx.service))agentFail(403,'来源未授权提交项目线索');
+      if(route==='observations/capture')return projectCapture(ctx,params,body,{
+        agentOnly,agentFail,agentMissing,agentConflict,agentReply,agentSourceGuard,agentDigest,
+        agentId,readable,query,status,capacity,maxPending,admission});
       if(body&&route==='observations')return create(ctx,body);
       if(!body&&match&&!match[2])return receipt((await get(ctx,match[1])).p);
       agentFail(403,'应用仅可提交线索和读取本应用回执');

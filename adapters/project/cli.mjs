@@ -5,11 +5,11 @@ import {validateProjectAnalysis} from './contract.mjs';
 const help={
   schemaVersion:1,command:'node adapters/project/cli.mjs',
   read:['compare-leads id [--question id] [--receipts left,right] [--range start,through] [--exclude day,...]',
-    'capabilities','projects [page] [--all]','context id [--memory] [--materials] [--sids]',
+    'capabilities','capture-status id ref','projects [page] [--all]','context id [--memory] [--materials] [--sids]',
     'lineage id [page]','handover id [page]','impact id thread version [page]','citations id [page]','references id [page]','reference-checks id [page revision]',
     'digest [page]','review-brief [page revision | --all]','review-changes --start','review-daily --start','review-inbox --start','inspect id','review id [--leads]','materials id [revision]',
     'review-trace id [revision [thread version] [--notes] [--pin traceRevision]]','resume id [--previous | page revision]','decisions id [page revision]','note id thread version','changes id thread version','questions id [page]','question id receipt [key]','attention id [page revision]','history id [page] [focusReceipt]','evidence id receipt'],
-  jsonStdin:['review-changes','review-daily','review-inbox','correction-preview id [page]','validate id','submit id','observe id','propose id'],
+  jsonStdin:['capture id [--only summary,hypothesis,risk,next]','capture id --send','review-changes','review-daily','review-inbox','correction-preview id [page]','validate id','submit id','observe id','propose id'],
   environment:['LOCAL_FLOWDESK_URL','LOCAL_FLOWDESK_COMPANY','LOCAL_FLOWDESK_TOKEN'],
   reviewInboxEnvironment:['LOCAL_FLOWDESK_READER'],
   localInbox:{command:'review-inbox --local [--start | --apply]',environment:['LOCAL_FLOWDESK_INBOX_DIR']}
@@ -86,6 +86,17 @@ async function execute([cmd,id,...rest]){
     return client.projectPage(page(id==='--all'?undefined:id),all?null:'实验中');
   }
   args(project(id));
+  if(cmd==='capture-status'){
+    args(rest.length===1);
+    return client.captureStatus(id,rest[0]);
+  }
+  if(cmd==='capture'){
+    const send=rest.length===1&&rest[0]==='--send';
+    args(!rest.length||send||rest.length===2&&rest[0]==='--only');
+    const request=await input(id);
+    if(send)return client.submitCapture(id,request);
+    return client.prepareCapture(id,request,rest.length?{only:rest[1].split(',')}:{});
+  }
   if(cmd==='context'){
     args(rest.every(x=>['--memory','--materials','--sids'].includes(x))&&new Set(rest).size===rest.length);
     const info=await client.context(id);
@@ -201,6 +212,12 @@ try{
   const status=error.status||error.agentStatus;
   const hint={401:'核对应用令牌和启用状态。',403:'缺少此操作的授权。',404:'项目、手记版本或回执不存在，或当前授权不可见。',
     409:'先核对版本及幂等键，不要直接替换版本。',410:'来源已过期。',422:'请核对协议和业务范围。',429:'请稍后按原请求重试。'};
+  if(['capture','capture-status'].includes(process.argv[2]))Object.assign(hint,{
+    403:'请核对服务版本、项目授权及 project.context.read 和 memory.propose 两项权限。',
+    409:'请重读项目，核对分段和材料版本。已发送过的内容先查原回执，勿直接换编号重试。',
+    410:'预览已过期，请重读项目并重新预览。',
+    429:'先查看原回执。若待收录列表已满，请处理部分候选后重试同一份预览。'
+  });
   // Never print the request, adapter URL, raw server error or stack trace.
   const code=error.cliCode||(status?'HTTP_'+status:'REQUEST_FAILED');
   const message=error.cliCode||error.agentStatus?error.message:hint[status]||'请求未完成，请核对本地输入、连接和授权。';

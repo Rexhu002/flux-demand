@@ -323,6 +323,7 @@ async function verifyWorker(){
 }
 verifyWorker().then(()=>import('../../adapters/project/check.mjs')).then(async m=>{
   await m.rehearseProject(verify);
+  await m.rehearseProject(require('./project-capture.cjs'));
   await m.rehearseProject(require('./project-brief-drafts.cjs'));
   await m.rehearseProject(require('./project-analysis-notes.cjs'));
   await m.rehearseProject(require('./project-decision-review.cjs'),{fastReview:true});
