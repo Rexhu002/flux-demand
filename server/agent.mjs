@@ -1,3 +1,4 @@
+import {registerLeadPath} from './lead-paths.mjs';
 import {agentDigest} from './project-revisions.mjs';
 import '../dist/agent-actions.js';
 import {agentSourceGuard,analysisSourceSet,analysisCaptureGuard} from './analysis-questions.mjs';
@@ -28,7 +29,7 @@ async function agentRegistry(env){
   const inputs=JSON.parse(env.FLOWDESK_AGENT_CONNECTORS||'[]');
   const keys=new Set(),tokens=new Set(),registry=[];
   if(!Array.isArray(inputs)||inputs.length>100)throw Error();
-  for(const {id,company,label,token,demandIds,actions:required=['schedule.update'],optionalActions=[],reviewMaterials=false,decisionIndex=false,resumeIndex=false} of inputs){
+  for(const {id,company,label,token,demandIds,actions:required=['schedule.update'],optionalActions=[],leadSource,reviewMaterials=false,decisionIndex=false,resumeIndex=false} of inputs){
     // V2.2 rejects the entire registry on an unknown required action. This one
     // opt-in extension is only for a separate context reader. Include it in
     // the *effective* grant so upgrading cannot activate a preexisting token.
@@ -66,7 +67,12 @@ async function agentRegistry(env){
     const digest=await agentDigest(token);
     const scope=[key,digest,[...demandIds].sort()];
     if(actions.length!==1||actions[0]!=='schedule.update')scope.push([...actions].sort());
-    registry.push({id,company,label,demandIds,actions,digest,fingerprint:await agentDigest(scope)});
+    const app={id,company,label,demandIds,actions,digest,fingerprint:await agentDigest(scope)};
+    // Source descriptions grant no actions. A metadata edit affects evidence
+    // comparisons, not consent for this app's existing project permissions.
+    if(leadSource!==undefined&&actions.includes('analysis.submit'))
+      app.leadSource=await registerLeadPath(leadSource,company,id,agentDigest);
+    registry.push(app);
   }
   return registry;
 }

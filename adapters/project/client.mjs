@@ -419,7 +419,11 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
   const captureStatus=async(id,ref)=>(await capture()).status(requireId(id),ref);
   const client={prepareCapture,submitCapture,captureStatus,recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,decisions,resume,correctionPreview,lineage,handover,citations,impact,references,referenceChecks,readReview,reviewLeads,reviewMaterials,reviewTrace,reviewBrief,reviewBriefAll,decisionReview,questions,question,attention,attentionBatch,history,evidence,analysis,observation,propose};
   // Keep the basic two-file client usable without the optional tools.
-  return {...client,compareLeads,async reviewChanges(checkpoint){
+  async function handoff(id,options={}){
+    const {readHandoff}=await import('./handoff.mjs');
+    return readHandoff({api,compareLeads},requireId(id),base.origin,company,options);
+  }
+  return {...client,compareLeads,handoff,async reviewChanges(checkpoint){
     const {reviewChanges}=await import('./review-changes.mjs');
     return reviewChanges(client,base.origin,company,token,checkpoint);
   },async reviewDaily(checkpoint){

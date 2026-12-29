@@ -42,7 +42,7 @@ const ranking=`row_number() OVER (PARTITION BY category ORDER BY (pending>0 OR c
   CASE category ${categories.map((name,i)=>"WHEN '"+name+"' THEN "+i).join(' ')} END priority`;
 const ordering='choice,priority,seq DESC';
 
-export async function readProjectIndex(ctx,id,{base,view,page,expected,query,agentMissing,agentConflict}){
+export async function readProjectIndex(ctx,id,{base,view,page,exchange=false,expected,query,agentMissing,agentConflict}){
   const {company,service}=ctx,resume=view==='resume';
   const proof=await decisionProofArgs(company,()=>service.actions.includes('project.analysis.read')?ctx.apps:[],[id]);
   const inputs=resume?resumeInputs(company,id):{sql:'',args:[]};
@@ -50,17 +50,17 @@ export async function readProjectIndex(ctx,id,{base,view,page,expected,query,age
   // decision-only revision and projection unchanged for existing clients.
   // An open correction also holds back actions citing the exact same
   // receipt. Other questions in the same project stay independently usable.
-  const rows=await query(ctx,`WITH target AS MATERIALIZED (
+  const directory=`WITH target AS MATERIALIZED (
       SELECT d.record_version demandVersion,${memorySegmentSQL} segment,
         d.payload->>'$.title' title,d.payload->>'$.state' projectState ${base.sql}
     ), ${inputs.sql} candidates AS MATERIALIZED (
-      SELECT m.seq,m.payload->>'$.analysisReceipt' receipt,${decisionEvidenceState(true,resume)} pending,
+      SELECT m.seq,${exchange?'m.thread,m.revision,':''}m.payload->>'$.analysisReceipt' receipt,${decisionEvidenceState(true,resume)} pending,
         ${resume?resumeFields:"'decision' category,NULL followup,0 changed"}
       FROM target t CROSS JOIN project_memory m
       ${resume?"LEFT JOIN tasks f ON m.kind='action' AND f.thread=m.thread":''}
       WHERE m.company=? AND m.demand=? AND ${applicable} AND ${resume?resumeKinds:humanDecision}
     ), heads AS MATERIALIZED (
-      SELECT c.seq,c.category,c.followup,c.changed,
+      SELECT c.seq,${exchange?'c.thread,c.revision,':''}c.category,c.followup,c.changed,
         CASE WHEN c.category IN ('action','followup') AND c.pending=0 AND
           c.receipt IN (SELECT receipt FROM candidates WHERE pending=1)
           THEN 1 ELSE c.pending END pending,
@@ -69,8 +69,15 @@ export async function readProjectIndex(ctx,id,{base,view,page,expected,query,age
         AND p.receipt=c.receipt AND p.payload IS NOT NULL
     ), summary AS (
       SELECT count(*) total,json_group_array(json_array(seq,pending,proofSeq,newer${resume?',category,followup,changed':''})) stamp
+        ${exchange?',json_group_array(json_array(thread,revision)) versions':''}
       FROM (SELECT * FROM heads ORDER BY seq DESC)
-    ), selected AS (
+    )`;
+  const args=[...base.args,...inputs.args,...proof,company,Number(id),company,id];
+  // The optional comparison only needs the authorized index. Never load
+  // a page of note bodies, source details or receipt labels for this route.
+  const rows=exchange?await query(ctx,directory+
+    ' SELECT t.demandVersion,t.segment,s.* FROM target t CROSS JOIN summary s',args):
+    await query(ctx,directory+`, selected AS (
       SELECT *,${resume?ranking:'0 choice,0 priority'} FROM heads ORDER BY ${ordering} LIMIT ? OFFSET ?
     )
     SELECT t.*,s.total,
@@ -86,16 +93,28 @@ export async function readProjectIndex(ctx,id,{base,view,page,expected,query,age
       LEFT JOIN project_memory m ON m.seq=h.seq
       LEFT JOIN project_analysis p ON p.seq=h.proofSeq AND h.pending=0 AND p.superseded=0
     ORDER BY h.choice,h.priority,h.seq DESC`,
-    [...base.args,...inputs.args,...proof,company,Number(id),company,id,size,(page-1)*size]);
+    [...args,size,(page-1)*size]);
   if(!rows.length)agentMissing();
   const {demandVersion,segment,total,title,projectState}=rows[0];
   // Do not transfer the complete index stamp once per item.
-  const {stamp}=rows.find(row=>row.stamp!=null);
+  const {stamp,versions}=rows.find(row=>row.stamp!=null);
   const history=resume&&['project.lineage.read','project.handover.read'].every(k=>service.actions.includes(k));
   const previous=!history?'missing_grant':projectHistoryPolicy(ctx.env,company).links?'available':'disabled';
   const revision=await agentDigest([view+'-v1',company,revisionAudience(ctx),id,demandVersion,segment,stamp,
     ...(resume?[previous]:[])]);
   if(expected&&expected!==revision)agentConflict();
+  const header={schemaVersion:1,company,demandId:id,demandVersion,segment,scope:'current_shared',revision,total};
+  const counts=Object.fromEntries(categories.map(k=>[k,0]));
+  let needsReview=0;
+  if(resume)for(const [,pending,,newer,category,,changed] of JSON.parse(stamp)){
+    counts[category]++;
+    if(pending||newer||changed)needsReview++;
+  }
+  // Keep the reader-bound revision local. Only the digest of the authorized
+  // shared projection, including later pages, can be compared by two readers.
+  if(exchange)return {...header,view:'exchange',needsReview,requiresHumanDecision:true,
+    reader:await agentDigest(['handoff-app-v1',company,id,service.id]),
+    index:await agentDigest(['handoff-index-v1',company,id,stamp,versions])};
   const items=await Promise.all(rows.filter(r=>r.id).map(async r=>{
     const item={id:r.id,version:r.version,at:r.at,segment:r.noteSegment,origin:r.origin};
     if(resume){
@@ -116,15 +135,8 @@ export async function readProjectIndex(ctx,id,{base,view,page,expected,query,age
     if(r.newer)return {...item,state:'needs_review',reason:r.receipt?'new_analysis':'evidence_unavailable'};
     return {...item,state:'recorded',text:r.body,...(r.result?{result:r.result}:{})};
   }));
-  const result={schemaVersion:1,company,demandId:id,demandVersion,segment,scope:'current_shared',
-    page,revision,total,next:total>page*size?page+1:null,items};
+  const result={...header,page,next:total>page*size?page+1:null,items};
   if(!resume)return result;
-  const counts=Object.fromEntries(categories.map(k=>[k,0]));
-  let needsReview=0;
-  for(const [,pending,,newer,category,,changed] of JSON.parse(stamp)){
-    counts[category]++;
-    if(pending||newer||changed)needsReview++;
-  }
   return {...result,view,title,projectState,counts,needsReview,latestProgressOnly:true,
     previous,requiresHumanDecision:true};
 }

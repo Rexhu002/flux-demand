@@ -1,5 +1,6 @@
 // Read two current, separately submitted attempts from one authorized
 // snapshot. Never publish corrections or choose the more favorable source.
+import {checkLeadPaths} from './lead-paths.mjs';
 import {leadReview} from './lead-review.mjs';
 import {sameAmount} from './review-leads.mjs';
 import {leadMeasures} from '../adapters/project/contract.mjs';
@@ -68,7 +69,7 @@ function compareWindow(left,right,start,through,excluded){
     left:a.groups,right:b.groups,pairs,changes};
 }
 
-function evaluate(out,rows,places,selection,bad){
+function evaluate(out,rows,places,selection,bad,apps){
   const [a,b]=rows.map(r=>r.attempt);
   const {startDate,endDate,excludedDates,armIds,placements,aggregation}=a.scope;
   const relation=a.provenance.provider===b.provenance.provider?
@@ -80,10 +81,21 @@ function evaluate(out,rows,places,selection,bad){
     same_connector:'两份结果由同一应用提交，可能共用上游。',
     unknown:'不同应用和来源标识不能证明上游独立。'
   })[relation]};
+  const check=checkLeadPaths([a,b],apps,relation);
+  if(check){
+    out.lineage.check=check;
+    if(check.state!=='unregistered'||relation==='unknown')out.lineage.message=check.message;
+  }
   out.questionId=a.question.id;
   const gap=(state,reason,message)=>({...out,state,reason,message});
   if(rows.some(r=>r.attempt.provenance.coverage!=='complete'))
     return gap('waiting','coverage','最新回执尚未完整覆盖，保留两边的实际水位，不借用之前的成功值。');
+  if(check?.state==='incompatible'){
+    const mismatch=['definition','attribution'].filter(k=>check[k]==='different');
+    return {...gap('not_comparable','lead_rules',check.message),mismatch};
+  }
+  if(check?.state==='changed'||check?.state==='invalid')
+    return gap('needs_review','lead_registration',check.message);
   const mismatch=['startDate','endDate','aggregation'].filter(k=>a.scope[k]!==b.scope[k]);
   for(const key of ['excludedDates','placements','armIds'])if(!sameSet(a.scope[key],b.scope[key]))mismatch.push(key);
   if(a.primaryMetric!==b.primaryMetric)mismatch.push('primaryMetric');
@@ -116,7 +128,7 @@ function evaluate(out,rows,places,selection,bad){
       ...(adjusted?['探索范围只用于敏感性分析，原范围差异和正式复核保持不变。']:[])]};
 }
 
-export async function compareLeadSources(db,{company,id,params,access,args,status,bad,conflict,missing}){
+export async function compareLeadSources(db,{company,apps=[],id,params,access,args,status,bad,conflict,missing}){
   const selection=parse(params,bad),{question,receipts}=selection;
   // Rank *before* looking for daily data. A pending correction invalidates
   // the old attempt. The list, its payloads and grants share one DB snapshot.
@@ -151,5 +163,5 @@ export async function compareLeadSources(db,{company,id,params,access,args,statu
     return {...out,state:'waiting',reason:'sources',message:'需要两份当前分段、同一显式问题的普通实验逐日回执。'};
   if(rows.length>2)
     return {...out,state:'choose',message:'有多份候选，请指定同一问题下的两条当前回执。'};
-  return evaluate(out,rows,JSON.parse(places),selection,bad);
+  return evaluate(out,rows,JSON.parse(places),selection,bad,apps);
 }
