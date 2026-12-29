@@ -328,6 +328,9 @@
 !tests/correction-candidates.test.mjs
 !tests/agent-evidence.test.mjs
 !server/lead-review.mjs
+!server/lead-comparison.mjs
+!tests/lead-comparison.test.mjs
+!tests/lead-comparison-fixture.mjs
 !tests/lead-review.test.mjs
 !tests/analysis-did.test.mjs
 !tests/project-replay.test.mjs

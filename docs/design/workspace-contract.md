@@ -39,6 +39,17 @@ node tools/project-rehearsal.mjs --workspace --serve
 
 [归档版核对记录](https://github.com/Rexhu002/flux-demand/issues/44#issuecomment-8141454786)中三种情形的涨幅正常，两列都误显为 1。集成时同时断言组别、两列数值与涨幅。刷新引用时沿用 `reviewPrdAnalysis(item.review)` 返回的 `target.reviewKey`。试算结果与写入预览的 `dataVersion` 不一致时先重新核对，再让用户确认。
 
+## 两路有效线索核对
+
+在已有普通实验报告上调用一次 `await ws.compareLeads({report})`。`report` 为 `ws.analyzeExperiment` 的返回值。新版 SDK 自动给报告带上公司标识。跨公司或无标识的旧报告请先在原公司重开。沿用项目、起止日和排除日，仅传编号和筛选参数。返回后再核对项目版本、分段、版位、分组和配对天数。也可用 `ws.compareLeads({projectId:1})` 直接检查两份回执的原范围。两者均为只读操作。
+
+- 先显示来源和水位。`choose` 时可从同题 `sources` 选两条，以 `receipts:[left.receipt,right.receipt]` 固定左右顺序。不要根据涨幅选回执。
+- `original` 留在原范围。仅当有 `exploration` 时，另列临时选择。用 `pairs[].leftPct/rightPct` 显示有效 CPA 的相对变化，`changes` 定位日期和实验臂。`null` 不显示成 0。两路一致仅代表指定字段逐日相符。
+- `waiting`、`needs_review`、`not_comparable` 时显示 `message` 与可用来源，不补数字。`scope_mismatch`、409 或 422 时重新检查报告与回执。数据源撤权或切段后丢弃旧结果。旧部署不支持该查询时仍可照常看原报告。
+- 此接口核对同范围的两份分析回执。没有核实两路上游独立、没有核验报告自身的每项数据。网页接入、周报保存两路依据仍需另行联调。当前不自动将结果写入文档、决定、复核或模型上下文。
+
+[模拟返回值节选](lead-comparison-sample.json)使用推荐卡排序，日期固定在模拟库。运行 `node tools/lead-comparison-sample.mjs --check`。构建 Worker 后可加 `--worker` 复测同源权限。与 #48 在同一候选版本时可加 `--draft`，验证保存个人周报、重启、恢复原选择、订正后拒绝旧回执及保留手写内容。该演练由脚本另存两个回执编号。完整条件见[线索接口](../../adapters/project/lead-review.md#同一问题的两路回执)。
+
 ## 共享选择与验收目标
 
 以下是两个入口应遵循的操作规则，实际串联待联合验收。沿用[分析选择校验](../../server/workspace-analysis.mjs)、[对话入口](../../dist/project-experiment-turn.js)与[报告日期组件](../../dist/report-dates.js)。用已有授权的同源客户端，无需新增一套筛选 API 或共享管理员身份。

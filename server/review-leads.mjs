@@ -20,7 +20,7 @@ const gaps={
   unavailable:'线索核对暂不可用，保留主指标。'
 };
 const gap=(state,date)=>({state,message:gaps[state],...(date?{date}:{})});
-const sameAmount=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&
+export const sameAmount=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&
   (a===b||a>0&&b>0&&Math.abs(a-b)<=Math.min(0.000001,Number.EPSILON*128*Math.max(a,b)));
 const same=(a,b)=>a&&b&&a.deep===b.deep&&sameAmount(a.spend,b.spend);
 

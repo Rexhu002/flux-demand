@@ -1,0 +1,155 @@
+// Read two current, separately submitted attempts from one authorized
+// snapshot. Never publish corrections or choose the more favorable source.
+import {leadReview} from './lead-review.mjs';
+import {sameAmount} from './review-leads.mjs';
+import {leadMeasures} from '../adapters/project/contract.mjs';
+
+const ordered=items=>[...items].sort();
+const sameSet=(a,b)=>JSON.stringify(ordered(a))===JSON.stringify(ordered(b));
+const date=d=>/^\d{4}-\d\d-\d\d$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().startsWith(d);
+const receipt=id=>/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id);
+const maxChoices=12;
+
+function parse(params,bad){
+  const question=params.get('question'),receipts=params.get('receipts')?.split(',');
+  const start=params.get('start'),through=params.get('through'),excluded=params.get('exclude')?.split(',')||[];
+  if(question!==null&&!/^[\w.:-]{1,100}$/.test(question)||
+    receipts&&(receipts.length!==2||!receipts.every(receipt)||receipts[0]===receipts[1])||
+    (start!==null||through!==null)&&(!date(start)||!date(through)||start>through)||
+    excluded.length>31||excluded.length!==new Set(excluded).size||
+    excluded.some(d=>!date(d)||start&&(d<start||d>through)))bad();
+  return {question,receipts,start,through,excluded:ordered(excluded)};
+}
+
+function source({receipt,status,attempt:a}){
+  const {provider,coverage,dataThrough}=a.provenance;
+  const {startDate,endDate,excludedDates,placements,armIds,aggregation}=a.scope;
+  return {receipt,status,question:a.question,sourceLabel:a.sourceLabel,skill:a.skill,provider,coverage,dataThrough,
+    generatedAt:a.generatedAt,receivedAt:a.receivedAt,coveredDays:a.coveredDays,eligibleDays:a.eligibleDays,
+    daily:!!a.leadDays,scope:{startDate,endDate,excludedDates,placements,armIds,aggregation}};
+}
+
+// Keep the original period as well as the local exploration. Never average
+// daily CPAs, impute missing dates, normalize by impressions or reuse facts
+// from a longer interval after removing days.
+function aggregate(a,dates){
+  const slice={...a,leadDays:dates.map(d=>a.byDate.get(d))};
+  const totals=leadMeasures(slice).values;
+  const groups=Object.fromEntries(a.scope.armIds.map(id=>{
+    const {spend,deep,valid_leads:valid,validCpa}=totals[id];
+    return [id,{spend,deep,valid,validCpa}];
+  }));
+  const pairs=leadReview(slice,{limit:64}).pairs;
+  return {groups,pairs};
+}
+
+function compareWindow(left,right,start,through,excluded){
+  const dates=ordered([...left.byDate.keys()]).filter(d=>d>=start&&d<=through&&!excluded.includes(d));
+  const a=aggregate(left,dates),b=aggregate(right,dates);
+  const pairs=a.pairs.map(({control,treatment,effective})=>{
+    const other=b.pairs.find(p=>p.control===control&&p.treatment===treatment).effective;
+    const opposite=effective===null||other===null?null:effective<0&&other>0||effective>0&&other<0;
+    return {control,treatment,leftPct:effective,rightPct:other,opposite};
+  });
+  const changes=[];
+  for(const d of dates)for(const armId of ordered(left.scope.armIds)){
+    const l=left.byDate.get(d).groups[armId],r=right.byDate.get(d).groups[armId];
+    for(const field of ['spend','deep','valid']){
+      if(field==='spend'?sameAmount(l[field],r[field]):l[field]===r[field])continue;
+      changes.push({date:d,armId,field,left:l[field],right:r[field],delta:r[field]-l[field]});
+    }
+  }
+  const missingBase=pairs.some(p=>p.opposite===null);
+  const state=changes.length?'different':missingBase?'missing_base':'matched';
+  const message=(changes.length?changes.length+' 处逐日差异，请先核对 '+changes[0].date+'。':'逐日基础量一致。')+
+    (pairs.some(p=>p.opposite)?'两路有效 CPA 变化方向相反。':'')+
+    (missingBase?'部分组缺有效线索或对照基数，相应涨幅留空。':'');
+  return {state,message,startDate:start,endDate:through,excludedDates:excluded,pairedDays:dates.length,
+    left:a.groups,right:b.groups,pairs,changes};
+}
+
+function evaluate(out,rows,places,selection,bad){
+  const [a,b]=rows.map(r=>r.attempt);
+  const {startDate,endDate,excludedDates,armIds,placements,aggregation}=a.scope;
+  const relation=a.provenance.provider===b.provenance.provider?
+    a.provenance.jobRef===b.provenance.jobRef?'same_job':'same_provider':
+    a.connector===b.connector?'same_connector':'unknown';
+  out.lineage={relation,independence:'unknown',message:({
+    same_job:'来源和作业标识相同，不能视作两次独立验证。',
+    same_provider:'两份结果来自同一登记来源，可能共用上游。',
+    same_connector:'两份结果由同一应用提交，可能共用上游。',
+    unknown:'不同应用和来源标识不能证明上游独立。'
+  })[relation]};
+  out.questionId=a.question.id;
+  const gap=(state,reason,message)=>({...out,state,reason,message});
+  if(rows.some(r=>r.attempt.provenance.coverage!=='complete'))
+    return gap('waiting','coverage','最新回执尚未完整覆盖，保留两边的实际水位，不借用之前的成功值。');
+  const mismatch=['startDate','endDate','aggregation'].filter(k=>a.scope[k]!==b.scope[k]);
+  for(const key of ['excludedDates','placements','armIds'])if(!sameSet(a.scope[key],b.scope[key]))mismatch.push(key);
+  if(a.primaryMetric!==b.primaryMetric)mismatch.push('primaryMetric');
+  if(mismatch.length)return {...gap('not_comparable','scope','两份回执的分析范围或口径不同，请核对差异项。'),mismatch};
+  if(!['group_sum','pooled_weighted'].includes(aggregation))
+    return gap('not_comparable','aggregation','组均值或 SID 宏平均不参与逐日合计核对。');
+  if(!a.leadDays||!b.leadDays)return gap('waiting','missing_daily','还缺逐日消耗、深转化和去重有效线索，区间指标无法定位日期。');
+  if(rows.some(r=>r.status!=='ready'||r.attempt.limitations.length))
+    return gap('needs_review','quality','关联质量、缺失指标或回执局限待核查。排除日期不能消除这些风险。');
+  const controls=a.arms.filter(g=>g.role==='control').length;
+  if(!a.allLeadArms||!b.allLeadArms||controls*(armIds.length-controls)>64||
+    !a.arms.every(g=>b.arms.some(h=>g.id===h.id&&g.role===h.role&&g.plannedPercent===h.plannedPercent)))
+    return gap('not_comparable','groups','本段实验臂或计划分流无法一一对应，或超过 64 对比较。');
+  for(const x of [a,b])x.byDate=new Map(x.leadDays.map(day=>[day.date,day]));
+  if(!sameSet(a.byDate.keys(),b.byDate.keys())||[a,b].some(x=>x.byDate.size!==x.eligibleDays||x.byDate.size!==x.leadDays.length))
+    return gap('not_comparable','days','两路日期未逐日配对。');
+  out.allPlacements=sameSet(placements,new Set(places.map(p=>p.trim()).filter(Boolean)));
+  out.arms=a.arms.map(({id,role,plannedPercent})=>({id,role,plannedPercent}));
+  const {excluded,start,through}=selection,from=start||startDate,to=through||endDate;
+  if(from<startDate||to>endDate||excluded.some(d=>!a.byDate.has(d)&&!excludedDates.includes(d))||
+    ![...a.byDate.keys()].some(d=>d>=from&&d<=to&&!excluded.includes(d)))bad();
+  const original=compareWindow(a,b,startDate,endDate,ordered(excludedDates));
+  // Reapplying the same exclusion from Workspace is idempotent. A report
+  // may narrow an existing receipt but can never restore days it omitted.
+  const omitted=ordered(new Set([...excludedDates.filter(d=>d>=from&&d<=to),...excluded]));
+  const adjusted=from!==startDate||to!==endDate||omitted.length!==excludedDates.length;
+  const exploration=adjusted?compareWindow(a,b,from,to,omitted):null;
+  return {...out,state:original.state,message:original.message,original,exploration,
+    limitations:['仅核对这两份已存回执，线索定义、归因规则与实际入组仍需核实。',
+      ...(adjusted?['探索范围只用于敏感性分析，原范围差异和正式复核保持不变。']:[])]};
+}
+
+export async function compareLeadSources(db,{company,id,params,access,args,status,bad,conflict,missing}){
+  const selection=parse(params,bad),{question,receipts}=selection;
+  // Rank *before* looking for daily data. A pending correction invalidates
+  // the old attempt. The list, its payloads and grants share one DB snapshot.
+  const filter=receipts?'receipt IN (?,?)':question?'qid=?':
+    'qid IN (SELECT qid FROM heads WHERE daily)';
+  const {results}=await db.prepare(access+`, ranked AS (
+    SELECT seq,receipt,row_number() OVER (PARTITION BY topic ORDER BY generated_at DESC,seq DESC) pos FROM allowed
+  ), heads AS MATERIALIZED (
+    SELECT r.seq,r.receipt,p.payload->>'$.question.id' qid,json_type(p.payload,'$.leadDays')='array' daily,
+      p.connector,p.payload->>'$.skill.id' skill
+    FROM ranked r JOIN project_analysis p ON p.seq=r.seq
+    WHERE r.pos=1 AND json_type(p.payload,'$.scope.did') IS NULL AND json_type(p.payload,'$.question.id')='text'
+  ), choices AS (
+    SELECT * FROM heads WHERE ${filter} ORDER BY qid,connector,skill LIMIT ${maxChoices+1}
+  )
+  SELECT v.record_version,v.segment,v.places,c.receipt,p.payload,${status} status
+    FROM visible v LEFT JOIN choices c ON 1 LEFT JOIN project_analysis p ON p.seq=c.seq
+    ORDER BY c.qid,c.connector,c.skill`)
+    .bind(...args,...(receipts||(question?[question]:[]))).all();
+  if(!results.length)missing();
+  const rows=results.filter(r=>r.receipt).map(r=>({...r,attempt:JSON.parse(r.payload)}));
+  if(receipts){
+    if(rows.length!==2||question&&rows.some(r=>r.attempt.question.id!==question))conflict();
+    if(rows[0].receipt!==receipts[0])rows.reverse();
+    if(rows[0].attempt.question.id!==rows[1].attempt.question.id)bad();
+  }
+  const {record_version,segment,places}=results[0];
+  const out={schemaVersion:1,view:'lead-comparison',company,demandId:id,demandVersion:record_version,
+    timezone:'Asia/Shanghai',segment,method:'ordinary',requiresHumanDecision:true,
+    sources:rows.slice(0,maxChoices).map(source),more:rows.length>maxChoices};
+  if(!out.more&&new Set(rows.map(r=>r.attempt.question.id)).size===rows.length)
+    return {...out,state:'waiting',reason:'sources',message:'需要两份当前分段、同一显式问题的普通实验逐日回执。'};
+  if(rows.length>2)
+    return {...out,state:'choose',message:'有多份候选，请指定同一问题下的两条当前回执。'};
+  return evaluate(out,rows,JSON.parse(places),selection,bad);
+}

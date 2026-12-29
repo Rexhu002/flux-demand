@@ -15,6 +15,8 @@
 | 2 · 联合验收 | 关闭网页仍收到有效提醒。打开同一项目再改范围、起草、订正、回看，全程无需重填已有条件 | 1A 和 1B 用同一组数据在同一提交复测。记录实际重选次数、人工补录和证据差异 |
 | 3 · 根据试用决定 | 跨期经验继承、另一来源复算、更多外部客户端 | 先根据第二步遇到的具体缺口排序。共用上游的两次计算须说明验证边界 |
 
+**本轮证据和缺口**　[#46 决定回查](https://github.com/Rexhu002/flux-demand/pull/46)与 [#47 页面联动](https://github.com/Rexhu002/flux-demand/pull/47)的[联合复测](https://github.com/Rexhu002/flux-demand/issues/44#issuecomment-8174979057)仍有两处筛选问题和[一处浏览器断言](https://github.com/Rexhu002/flux-demand/issues/44#issuecomment-8175442604)待确认。第二步保留待验收。[#48](https://github.com/Rexhu002/flux-demand/pull/48)验证个人周报跨会话回看。第三步只并行验证[两份逐日线索回执的核对](docs/design/workspace-contract.md#两路有效线索核对)，复用报告已有选择。真实来源独立性、网页接入和周报带入两路依据仍待验证。
+
 任务与认领看 Issue，代码和验证看 PR，已确认的理由看产品决策。[前端交接单](HANDOFF.md)记录对应分支，先核对时间和提交。[模块维护记录](docs/maintenance/)补充接入和回退说明。以上文档均不代表部署状态。
 
 ## 历史阶段与仍需域内核对的事项
