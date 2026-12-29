@@ -4,7 +4,7 @@ import {validateProjectAnalysis} from './contract.mjs';
 
 const help={
   schemaVersion:1,command:'node adapters/project/cli.mjs',
-  read:['handoff id [--question id]','compare-leads id [--question id] [--receipts left,right] [--range start,through] [--exclude day,...]',
+  read:['handoff id [--question id | --checks]','compare-leads id [--question id] [--receipts left,right] [--range start,through] [--exclude day,...]',
     'capabilities','capture-status id ref','projects [page] [--all]','context id [--memory] [--materials] [--sids]',
     'lineage id [page]','handover id [page]','impact id thread version [page]','citations id [page]','references id [page]','reference-checks id [page revision]',
     'digest [page]','review-brief [page revision | --all]','review-changes --start','review-daily --start','review-inbox --start','inspect id','review id [--leads]','materials id [revision]',
@@ -87,9 +87,9 @@ async function execute([cmd,id,...rest]){
   }
   args(project(id));
   if(cmd==='handoff'){
-    const verify=rest.length===1&&rest[0]==='--verify';
-    args(!rest.length||verify||rest.length===2&&rest[0]==='--question');
-    return client.handoff(id,verify?{expected:await input(id)}:{question:rest[1]});
+    const verify=rest.length===1&&rest[0]==='--verify',includeChecks=rest.length===1&&rest[0]==='--checks';
+    args(!rest.length||verify||includeChecks||rest.length===2&&rest[0]==='--question');
+    return client.handoff(id,verify?{expected:await input(id)}:includeChecks?{includeChecks}:{question:rest[1]});
   }
   if(cmd==='capture-status'){
     args(rest.length===1);
@@ -223,6 +223,11 @@ try{
     409:'请重读项目，核对分段和材料版本。已发送过的内容先查原回执，勿直接换编号重试。',
     410:'预览已过期，请重读项目并重新预览。',
     429:'先查看原回执。若待收录列表已满，请处理部分候选后重试同一份预览。'
+  });
+  if(process.argv[2]==='handoff')Object.assign(hint,{
+    403:'请核对项目接续授权。核对数据还需 project.analysis.read，勿共用账号。',
+    404:'项目或当前实验段不可见。可在原授权范围内用 resume 核对项目状态。',
+    409:'读取期间共享记录或取数依据发生变化，请重新生成核对单。'
   });
   // Never print the request, adapter URL, raw server error or stack trace.
   const code=error.cliCode||(status?'HTTP_'+status:'REQUEST_FAILED');

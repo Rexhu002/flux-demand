@@ -303,11 +303,14 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
     const brief=view==='questions'&&(batch||draftPage);
     const order=params.get('metricOrder')?.split(',');
     if(order&&(!brief||!globalThis.FlowBriefMetrics.valid(order)))bad();
-    const page=options(params,checks?['view','demandId','page','revision']:
+    const withIndex=checks&&params.has('withIndex');
+    if(withIndex&&!service?.actions.includes('project.resume.read'))denied();
+    const page=options(params,checks?['view','demandId','page','revision','withIndex']:
       compare?['view','demandId','question','receipts','exclude','start','through']:[...(view?['view']:[]),...(batch?['ids']:['demandId','page']),
       ...(draftPage?['projection']:[]),
       ...(attention?['page','revision']:[]),...(attention&&batch&&service?['verify']:[]),
       ...(order?['metricOrder']:[]),...(history?['focus','receipt']:selected?['receipt']:[])]);
+    if(withIndex&&(params.get('withIndex')!=='1'||page!==1))bad();
     const ids=batch?params.get('ids').split(','):[params.get('demandId')];
     if(!ids.length||ids.length>20||!ids.every(agentId)||new Set(ids).size!==ids.length)bad();
     const focus=params.get('focus'),receipt=params.get('receipt');
@@ -358,7 +361,7 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
     if(compare){
       const read=checks?readLeadChecks:compareLeadSources;
       return agentReply(await read(ctx.db,{company,apps:ctx.apps,id:ids[0],params,access,args:accessArgs,status,
-        page,audience:revisionAudience(ctx),priorStatus:checks?analysisShape('prior').status:null,
+        page,withIndex,audience:revisionAudience(ctx),priorStatus:checks?analysisShape('prior').status:null,
         bad,conflict:agentConflict,missing:agentMissing}));
     }
     if(attention)return attentionPage(ctx,params,out,ids,access,accessArgs,offset,size);

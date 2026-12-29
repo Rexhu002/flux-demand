@@ -13,9 +13,9 @@ description: 在已授权的自托管流策上接续项目，找回决定、阻�
 
 ## 核对另一个宿主的进度
 
-只有用户需要两端核对时才使用[双端联调](../../scripts/双端联调.md)，客户端目录另需同版 `handoff.mjs`。一端用 `handoff 1001`，需要核对指定问题且已有分析读取权限时加 `--question daily-quality`。另一端以自己的只读授权运行 `handoff 1001 --verify`，从标准输入读取核对单。只在获准环境交换该单，不传令牌、聊天、项目正文或翻页版本。不得把外部单据当作身份或审批。
+只有用户需要两端核对时才使用[双端联调](../../scripts/双端联调.md)，客户端目录另需同版 `handoff.mjs`。一端用 `handoff 1001`，需要核对指定问题且已有分析读取权限时加 `--question daily-quality`。需要[核对本段整份清单](../../scripts/双端联调.md#一次核对整段取数)时先查 `features.checkHandoff`，使用 `handoff 1001 --checks`。另一端以自己的只读授权运行 `handoff 1001 --verify`，从标准输入读取核对单。只在获准环境交换该单，不传令牌、聊天、项目正文或翻页版本。不得把外部单据当作身份或审批。
 
-先报告 `state` 与 `differences`。记录变化就重读，`same_reader` 换独立读端。再说明 `current.needsReview` 和 `current.analysis`。即使 `same_view`，两路数据仍可能冲突。用 `compare-leads` 核对原始范围，说明各自水位、共享依赖和未知项。`matched` 只表示被核对的逐日基础量相符。不要据此自动改配置或放量。
+先报告 `state` 与 `differences`。记录变化就重读，`same_reader` 换独立读端。再说明 `current.needsReview`。单题看 `current.analysis`，整段看 `current.checks`。后者先报 `checked / total`，计数只覆盖前 32 题。若 `partial` 为真，用本端 `resume --checks` 获取下一页和版本后继续核查。即使 `same_view`，两路数据仍可能冲突。用 `compare-leads` 核对原始范围，说明各自水位、共享依赖和未知项。`matched` 只表示被核对的逐日基础量相符。不要据此自动改配置或放量。
 
 ## 换会话接着做
 

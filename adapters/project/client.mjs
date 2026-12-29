@@ -259,13 +259,14 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
       !!p?.control&&!!p.treatment&&p.control!==p.treatment&&[p.control,p.treatment].includes(d.armId)&&
       percent(p.beforePct)&&percent(p.afterPct);
   }
-  async function leadChecks(id,options={}){
+  const leadChecks=(id,options)=>readCheckPage(id,options);
+  async function readCheckPage(id,options={},withIndex=false){
     if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['page','revision'].includes(k)))
       throw Error('仅支持按本段原始回执分页核对');
     const {page=1,revision}=options;
     if(!Number.isInteger(page)||page<1||page>999999)throw Error('请核对问题清单页码');
     checkRevision(page,revision);
-    const r=await api('analysis-results',{view:'lead-checks',demandId:requireId(id),page,...(revision?{revision}:{})});
+    const r=await api('analysis-results',{view:'lead-checks',demandId:requireId(id),page,...(withIndex?{withIndex:1}:{}),...(revision?{revision}:{})});
     const invalid=()=>{throw Error('问题清单与本次读取不符，请重新核对。');};
     if(r.schemaVersion!==1||r.company!==company||r.demandId!==id||r.view!=='lead-checks'||r.method!=='ordinary'||
       r.requiresHumanDecision!==true||!Number.isSafeInteger(r.segment)||r.segment<1||!r.demandVersion||r.page!==page||
@@ -289,11 +290,11 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
     return r;
   }
 
+  const checksChanged=()=>{throw Object.assign(Error('项目或分析问题有变化，请重新接续'),{status:409});};
   // Bound the first turn. A continuation uses the checks revision, never
   // the project memory revision. A later correction invalidates all pages.
   async function includeLeadChecks(id,current){
     if(current.projectState!=='实验中'||!current.segment)return {...current,leadChecks:{state:'inactive'}};
-    const stale=()=>{throw Object.assign(Error('项目或分析问题有变化，请重新接续'),{status:409});};
     let first;
     try{first=await leadChecks(id);}
     catch(e){
@@ -306,20 +307,26 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
       const fresh=checkResume(await memoryPage('resume',id,{revision:current.revision}));
       return {...fresh,leadChecks:{state}};
     }
-    const {revision,total,state}=first,items=[],counts={},pathCounts={},changeCounts={};
-    let part=first;
-    for(;;){
-      if(part.demandVersion!==current.demandVersion||part.segment!==current.segment||part.total!==total)stale();
-      items.push(...part.items);
-      if(!part.next||part.page===4)break;
-      part=await leadChecks(id,{page:part.next,revision});
-    }
-    if(new Set(items.map(i=>i.question.id)).size!==items.length)stale();
+    const summary=await checkBatch(id,current,first);
     // The shared notes, segment and project must still be the ones we
     // started with. Recheck the short header, without forwarding note text.
     const end=await api('projects/'+id+'/resume',{exchange:1,revision:current.revision});
     if(end.schemaVersion!==1||end.company!==company||end.demandId!==id||end.view!=='exchange'||end.scope!=='current_shared'||
-      end.revision!==current.revision||end.segment!==current.segment||end.demandVersion!==current.demandVersion)stale();
+      end.revision!==current.revision||end.segment!==current.segment||end.demandVersion!==current.demandVersion)checksChanged();
+    return {...current,leadChecks:summary};
+  }
+  // Both resume and handoff summarize the same bounded set. The optional
+  // server index covers remaining pages without fetching their contents.
+  async function checkBatch(id,current,first){
+    const {revision,total,state}=first,items=[],counts={},pathCounts={},changeCounts={};
+    let part=first;
+    for(;;){
+      if(part.demandVersion!==current.demandVersion||part.segment!==current.segment||part.total!==total)checksChanged();
+      items.push(...part.items);
+      if(!part.next||part.page===4)break;
+      part=await leadChecks(id,{page:part.next,revision});
+    }
+    if(new Set(items.map(i=>i.question.id)).size!==items.length)checksChanged();
     // A matching number can come from the same underlying job. Report
     // registration separately, and only for actual pairs.
     for(const {state,sourceCount,lineage,recentChange} of items){
@@ -333,8 +340,8 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
     const updated=i=>Number(!!i.recentChange?.firstChange);
     items.sort((a,b)=>checkOrder.indexOf(a.state)-checkOrder.indexOf(b.state)||
       (b.original?.oppositePairs||0)-(a.original?.oppositePairs||0)||updated(b)-updated(a));
-    return {...current,leadChecks:{state,method:first.method,revision,total,checked:items.length,counts,pathCounts,changeCounts,independence:'unknown',
-      partial:!!part.next,next:part.next,items,requiresHumanDecision:true}};
+    return {state,method:first.method,revision,total,checked:items.length,counts,pathCounts,changeCounts,independence:'unknown',
+      partial:!!part.next,next:part.next,items,requiresHumanDecision:true};
   }
   const context=async id=>api('projects/'+requireId(id)+'/context');
   async function referenced(route,id,thread,version){
@@ -528,7 +535,7 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
   // Keep the basic two-file client usable without the optional tools.
   async function handoff(id,options={}){
     const {readHandoff}=await import('./handoff.mjs');
-    return readHandoff({api,compareLeads},requireId(id),base.origin,company,options);
+    return readHandoff({api,compareLeads,readCheckPage,checkBatch},requireId(id),base.origin,company,options);
   }
   return {...client,compareLeads,leadChecks,handoff,async reviewChanges(checkpoint){
     const {reviewChanges}=await import('./review-changes.mjs');

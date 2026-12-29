@@ -63,7 +63,7 @@
 
 只知道项目编号也能[找回本段需要核对的问题](scripts/双端联调.md#从项目编号查本段差异)。例如 `node adapters/project/cli.mjs resume 1001 --checks` 同时列出共享进度、两路逐日线索的差异和待补数项。只查数据用 `lead-checks 1001`。两个入口都只读已有回执。
 
-两个独立宿主可[核对同一个项目和同一个分析问题](scripts/双端联调.md)。用 `node adapters/project/check.mjs --exchange` 在本机演练收录、跨端接续、两路有效线索的差异和订正。演练使用独立 CLI 与模拟数据。
+两个独立宿主可[核对共享项目记录、指定问题或本段整份回执清单](scripts/双端联调.md#一次核对整段取数)。发送方使用 `handoff 1001 --checks`，接收方以自己的授权使用 `handoff 1001 --verify`。用 `node adapters/project/check.mjs --exchange` 在本机演练收录、跨端接续、两路有效线索的差异和订正。演练使用独立 CLI 与模拟数据。
 
 在 Codex 或 AGY 完成一次讨论后，可[把选中的短句交回项目](scripts/项目分析接入.md#把本轮工作交回项目)。管理员在「项目记忆 → 待收录」核对，下一次会话按项目编号接续。用 `node adapters/project/check.mjs --capture` 在本地演练，无需公司账号。
 

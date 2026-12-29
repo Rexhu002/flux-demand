@@ -88,6 +88,7 @@ export async function exchangeDemo(rehearse){
     decisionIndex:true,resumeIndex:true};
   await rehearse(async({url,apps,client,owner})=>{
     const packet=()=>read(url,apps.evidenceReader,['--question',question]);
+    const all=()=>read(url,apps.evidenceReader,['--checks']);
     const verify=expected=>read(url,peer.token,['--verify'],expected);
     const other=projectClient({url,company,token:peer.token});
     const receipts=await Promise.all([produce(url,agent),produce(url,code)]);
@@ -134,6 +135,15 @@ export async function exchangeDemo(rehearse){
     const update=await verify(initial);
     assert.equal(update.state,'changed');assert.deepEqual(update.differences,['memory']);
     const current=await packet();
+    const every=await all();
+    assert.equal(every.analysis,null);assert.equal(every.checks.total,1);
+    assert.deepEqual(every.checks.counts,{different:1});
+    const whole=await verify(every);
+    assert.equal(whole.state,'same_view');
+    assert.match(whole.message,/1 题有差异/);
+    assert.deepEqual(whole.current.checks.pathCounts,{declared_separate:1});
+    for(const term of [question,risk,changes[0].date,...receipts,discovered.revision,apps.evidenceReader,peer.token])
+      assert.equal(JSON.stringify([every,whole]).includes(term),false,'核对单不能携带问题编号、正文、回执、日期、游标或令牌');
     const shared=await verify(current);
     assert.equal(shared.state,'same_view');
     assert.match(shared.message,/两路取数有差异/);
@@ -160,6 +170,13 @@ export async function exchangeDemo(rehearse){
     assert.equal(change.examplePair.afterPct,pairs[0].rightPct);
     assert.deepEqual((await read(url,apps.evidenceReader,[],undefined,'lead-checks')).items,again.leadChecks.items);
     console.log('PASS 仅用项目编号复查订正。模拟查询侧中间日有效线索 24 → 32，三日有效 CPA 涨幅 +3.09% → −5.50%。原手记未改。');
+    const changed=await verify(every);
+    assert.deepEqual(changed.differences,['analysis']);
+    assert.deepEqual(changed.current.checks.changeCounts,{aligned:1});
+    const latest=await all();
+    assert.deepEqual(latest.checks,changed.current.checks);
+    assert.equal((await verify(latest)).state,'same_view');
+    console.log('PASS 整段双端核对仅需项目编号。订正前两端看到同一分歧，订正后旧单提示分析变化，新单数值一致。');
     const correction=await verify(current);
     assert.equal(correction.state,'changed');assert.deepEqual(correction.differences,['analysis']);
     assert.equal(correction.current.analysis.state,'matched');
@@ -172,6 +189,7 @@ export async function exchangeDemo(rehearse){
     const {generation}=(await owner(path)).connectors.find(a=>a.id===peer.id);
     await owner(path,{connector:peer.id,enabled:false,generation});
     await assert.rejects(verify(current),{code:'HTTP_401'});
+    await assert.rejects(verify(latest),{code:'HTTP_401'});
     await assert.rejects(resume(),{code:'HTTP_401'});
     assert.deepEqual(await packet(),refreshed);
     assert.equal((await owner('/api/workspace')).revision,1);

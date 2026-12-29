@@ -261,9 +261,15 @@ function summarize(rows,places,bad,apps){
   return item;
 }
 
-export async function readLeadChecks(db,{company,apps,id,params,access,args,status,priorStatus,page,audience,bad,conflict,missing}){
+export async function readLeadChecks(db,{company,apps,id,params,access,args,status,priorStatus,page,withIndex,audience,bad,conflict,missing}){
   const expected=params.get('revision');
   if(expected!==null&&!/^[0-9a-f]{64}$/.test(expected)||page>1&&!expected)bad();
+  // An opt-in handoff binds all immutable receipts, even later pages and
+  // unselected candidates. Keep the normal reader-bound cursor unchanged.
+  const proof=withIndex?`CASE WHEN s.seq IS NULL OR s.seq=(SELECT max(latest) FROM batch) THEN
+    (SELECT json_group_array(json_array(h.connector,h.receipt,old.receipt) ORDER BY h.seq)
+      FROM heads h JOIN topics t ON t.qid=h.qid
+      LEFT JOIN project_analysis old ON t.n=2 AND old.seq=h.prior_seq) END proof,`:'';
   // Group before paging. At most two current sources and one predecessor
   // each. Bind every page to both sets of visible evidence, in one read.
   const {results}=await db.prepare(access+leadHeads(true)+`, topics AS MATERIALIZED (
@@ -279,6 +285,7 @@ export async function readLeadChecks(db,{company,apps,id,params,access,args,stat
         SELECT h.seq,CASE WHEN t.n=2 THEN h.prior_seq END prior_seq
         FROM heads h JOIN topics t ON t.qid=h.qid ORDER BY h.seq
       )) END stamp,
+    ${proof}
     s.qid,s.n,s.seq,s.receipt,p.payload->'$.question' question,
     CASE WHEN s.n<=2 THEN p.payload END payload,CASE WHEN s.n<=2 THEN ${status} END status,
     prior.seq prior_seq,prior.receipt prior_receipt,prior.payload prior_payload,
@@ -294,10 +301,18 @@ export async function readLeadChecks(db,{company,apps,id,params,access,args,stat
   const revision=await agentDigest(['lead-checks-v1',company,id,demandVersion,segment,audience,
     results.find(r=>r.stamp).stamp,profiles]);
   if(expected&&expected!==revision)conflict();
+  let index;
+  if(withIndex){
+    const heads=JSON.parse(results.find(r=>r.proof).proof);
+    const visible=new Set(heads.map(([connector])=>connector));
+    // Title edits belong to the project comparison. A producer with no
+    // evidence for this project must not change its analysis comparison.
+    index=await agentDigest(['lead-handoff-v1',company,id,segment,heads,profiles.filter(([key])=>visible.has(key))]);
+  }
   const groups=Map.groupBy(results.filter(r=>r.receipt),r=>r.qid);
   const placements=JSON.parse(places);
   return {schemaVersion:1,view:'lead-checks',company,demandId:id,demandVersion,segment,timezone:'Asia/Shanghai',
     method:'ordinary',requiresHumanDecision:true,state:total?'available':'no_visible_evidence',
-    page,revision,total,next:total>page*checksSize?page+1:null,
+    page,revision,...(withIndex?{index}:{}),total,next:total>page*checksSize?page+1:null,
     items:[...groups.values()].map(rows=>summarize(rows,placements,bad,apps))};
 }
