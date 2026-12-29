@@ -194,6 +194,26 @@ async function main(){
     const copied=await page.evaluate(()=>navigator.clipboard.readText());
     assert.ok(copied.includes(note)&&copied.includes(dates[1])&&copied.includes('方向相反'));
     await shot('lead-pair');
+    // A transient error hides stale numbers, but retrying the exact pair
+    // should work without generating a new weekly or choosing sources again.
+    const exactPair=url=>url.pathname==='/api/agent/v1/analysis-results'&&
+      url.searchParams.get('view')==='lead-comparison'&&url.searchParams.has('receipts');
+    let failedPair;
+    await page.route(exactPair,async r=>{
+      failedPair=r.request().url();
+      await r.fulfill({status:503,json:{error:'模拟暂不可读'}});
+    },{times:1});
+    await click('weekly-copy');await weekly(/未复制/);
+    assert.ok(await el('weekly-copy').isDisabled());
+    assert.doesNotMatch(await el('weekly').innerText(),/方向相反|24\.80%/);
+    assert.match(await el('weekly').innerText(),/暂时无法读取/);
+    const retry=page.waitForRequest(failedPair);
+    await click('weekly-recheck');await weekly(/核对完成/);
+    assert.equal((await retry).url(),failedPair);
+    assert.ok(await el('weekly-copy').isEnabled(),'原两路回执重读成功后应能复制');
+    assert.match(await el('weekly').innerText(),/方向相反/);
+    assert.equal(await el('weekly-note').inputValue(),note);
+    console.log('PASS temporary error hides both sources, same-pair recheck restores copy without changing the note');
     await toggle(false);
     await click('weekly-copy');await weekly(/未复制/);
     assert.doesNotMatch(await el('weekly').innerText(),/方向相反|模拟观测|24\.80%/);

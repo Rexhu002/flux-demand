@@ -151,7 +151,8 @@ async function verify({url,password,client,snapshot,result,owner}){
     await check();
     console.log('PASS three independent questions, scoped references, history, deep links and copy freshness across receipts');
     // More than one page of questions, with a long upstream label. The brief
-    // must make its limit visible and a disabled application must disappear.
+    // must show its limit. Clear retired data in both cases below, retaining
+    // the notice and reload action only for an explicitly disabled source.
     for(let i=0;i<7;i++)await client.analysis(snapshot,{...spend,analysisId:'page-'+i,generatedAt:new Date().toISOString(),
       question:{id:'page-'+i,label:i===6?'<img src=x> '+'测试长标签'.repeat(12):'模拟问题 '+i}});
     await page.setViewportSize({width:320,height:820});

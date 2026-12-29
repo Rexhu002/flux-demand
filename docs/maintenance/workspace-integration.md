@@ -35,6 +35,10 @@
 - `node --test tests/*.test.mjs`、`node --test tools/*.test.mjs`、`node tests/frontend-db.mjs`、`node tests/gantt-today.cjs`、`node tools/workspace-smoke.mjs`、`node tools/workspace-examples.mjs --check`。业务测试 1098 项、工具 15 项。美西时区下另验日期和工作区相关 187 项。
 - 解压部署包后 `node --test` 和 `node scripts/check-company-contract.mjs` 通过。`node .github/upgrade-check.mjs` 验证仓库中 19 个历史起点。最新候选的运行结果、截图与 CI 见 PR。
 
+### 首轮后的失败重试
+
+首个可操作 PR 提交为 `86b09f10de65319857cc6175210b887b14abcb2b`。从 #44 认领到 PR 创建相隔 25 分 21 秒，仅为两条 GitHub 记录间隔。后续模拟复制期间接口返回 503，发现重读成功后复制仍禁用。在同一 PR 补充原回执恢复逻辑，重试中禁用重复操作。使用 `node .github/qa/project-explorer.cjs` 先复现禁用问题，再验证重试前后请求地址完全一致、同一份补充保留，之后撤权仍无法复制。只有页面、回归和维护信息调整，接口与回退方式不变。
+
 ## 下一步
 
 先审查此候选和 #44 联合证据。真实公司数据、两路结果的物理独立性、归因规则、登录环境、生产升级和公开体验版均未验证。仅当接入方在域内确认这些前提后，才能把两路核对用于实际判断。下一位前端开发者从[交接单](../../HANDOFF.md)确认实际分支和负责范围。

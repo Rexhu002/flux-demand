@@ -1235,10 +1235,11 @@ globalThis.ProjectWriter=(()=>{
       if(!d)return;
       const untouched=d.saved&&d.saved.note===d.note;
       find('weekly-save').hidden=!canSave;
-      find('weekly-save').disabled=!!(d.saving||untouched||!d.saved&&d.leadGap);
-      find('weekly-recheck').disabled=!!d.saving;
-      find('weekly-copy').disabled=!!d.leadGap;
-      if(find('weekly-apply'))find('weekly-apply').disabled=!!d.saving;
+      const busy=!!(d.saving||d.checking||d.copying);
+      find('weekly-save').disabled=busy||!!untouched||!!(!d.saved&&d.leadGap);
+      find('weekly-recheck').disabled=busy;
+      find('weekly-copy').disabled=busy||!!d.leadGap;
+      if(find('weekly-apply'))find('weekly-apply').disabled=busy;
     }
     async function saveWeekly(){
       const d=weeklyDraft;
@@ -1325,14 +1326,14 @@ globalThis.ProjectWriter=(()=>{
         if(changed||check.state==='current')void runAnalyze(e.selection,'沿用个人周报范围');
       }catch(err){
         if(!current()||seq!==historySeq)return;
-        if(lost(err))return clearRevoked(err.message);
-        if(err.status===404)return clearRevoked(err.message);
+        if(lost(err)||err.status===404)return clearRevoked(err.message);
         find('history-status').textContent=err.message;
       }
     }
-    function forgetPair(d){
+    function forgetPair(d,temporary=false){
       d.comparison=null;
-      d.leadGap='两路依据已变更或不可用，请重新核对线索并另存草稿。';
+      d.leadGap=temporary?'暂时无法读取两路依据。请点「核对上游是否订正」重试原来的两路。':
+        '两路依据已变更或不可用，请重新核对线索并另存草稿。';
       clearLeads();
     }
     async function verifyLeads(ws,d){
@@ -1340,8 +1341,14 @@ globalThis.ProjectWriter=(()=>{
       try{
         const checked=await ws.compareLeads({report:d,receipts:d.leadReceipts});
         if(!checked.original)throw Error(checked.message);
+        // A temporary outage need not force a new draft. The client verifies
+        // both pinned receipt IDs, order, project version and original scope.
+        if(current()&&weeklyDraft===d){
+          d.comparison=checked;d.leadGap=null;
+        }
       }catch(err){
-        if(current()&&weeklyDraft===d)forgetPair(d);
+        if(current()&&weeklyDraft===d)
+          forgetPair(d,err.code==='network_error'||err.status>=500||[408,429].includes(err.status));
         throw err;
       }
     }
@@ -1523,7 +1530,8 @@ globalThis.ProjectWriter=(()=>{
       }
       if(hit('weekly-copy')){
         const d=weeklyDraft;
-        if(!d||d.leadGap)return;
+        if(!d||d.leadGap||d.copying||d.checking||d.saving)return;
+        d.copying=true;setDraftButtons();
         try{
           if(d.leadReceipts){
             const ws=await loadWorkspaceClient();
@@ -1538,12 +1546,16 @@ globalThis.ProjectWriter=(()=>{
           if(lost(err))return clearRevoked(err.message);
           if(d.leadGap)renderWeeklyDraft('未复制，请先核对两路依据。',true);
           else toast('当前环境无法访问剪贴板，请手动复制');
+        }finally{
+          d.copying=false;
+          if(current()&&weeklyDraft===d)setDraftButtons();
         }
         return;
       }
       if(hit('weekly-recheck')){
         const d=weeklyDraft;
-        if(!d||d.saving)return;
+        if(!d||d.saving||d.copying||d.checking)return;
+        d.checking=true;
         const rcId=++weeklyRecheckSeq,valid=()=>current()&&rcId===weeklyRecheckSeq&&weeklyDraft===d;
         d.pendingUpdate=null;
         renderWeeklyDraft('正在核对原稿依据…');
@@ -1569,6 +1581,9 @@ globalThis.ProjectWriter=(()=>{
           if(!valid())return;
           if(lost(err)||err.status===404)return clearRevoked(err.message);
           renderWeeklyDraft('核对失败，原稿已保留。'+err.message,true);
+        }finally{
+          d.checking=false;
+          if(valid())setDraftButtons();
         }
         return;
       }
