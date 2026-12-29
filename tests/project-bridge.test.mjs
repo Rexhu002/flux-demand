@@ -544,6 +544,17 @@ test('two producers using the same question and three arms do not share a refere
   assert.deepEqual((await r.questions('1001')).items,[a]);
 });
 
+// The fixture's 23.1% must stay private. ISO seconds such as :23.197Z
+// are not that metric. Ignore only full timestamp values, not free text.
+function disclosureText(record){
+  return JSON.stringify(record,(_,v)=>typeof v==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(v)?'<iso>':v);
+}
+test('a timestamp cannot mimic a private metric, but both text and numeric disclosures remain detectable',()=>{
+  const at='2026-12-29T05:53:23.197Z';
+  assert.doesNotMatch(disclosureText({at}),/23\.1/);
+  for(const value of [23.1,'有效率 23.1%',at+' 23.1%'])assert.match(disclosureText({at,value}),/23\.1/);
+});
+
 const noteReader={...readingApp,id:'linked-reader',token:'m'.repeat(48),
   actions:[...readingApp.actions,'project.memory.read']};
 const journal='/api/project-memory?id=1001';
@@ -560,7 +571,7 @@ test('a single confirmation pins its own attempt, keeps human authorship, and ne
   assert.deepEqual(items.map(n=>[n.kind,n.text]),body.parts.map(p=>[p.kind,p.text]));
   assert.ok(items.every(n=>n.analysisReceipt===first.id&&n.mine&&n.segment===1&&n.capture.id===body.eventId&&!n.origin));
   assert.ok(items[1].watchKey);
-  assert.doesNotMatch(JSON.stringify(items),/example-901|sample-b|lead-quality|23\.1|结果可能|三条未关联|增长/);
+  assert.doesNotMatch(disclosureText(items),/example-901|sample-b|lead-quality|23\.1|结果可能|三条未关联|增长/);
   assert.ok((await read(h.call(journal,body))).replayed);
   assert.equal(h.sql("SELECT count(*) n FROM audit_events WHERE action='project.memory'")[0].n,1);
   assert.equal((await read(h.call('/api/workspace'))).revision,1);
@@ -770,7 +781,7 @@ test('only confirmed project records can be newly linked in a week, without copy
   assert.equal(revision,2);
   const report=records.demands.find(r=>r.id===1001).weeklyNotes;
   assert.deepEqual(report,shared.weeklyNotes);
-  assert.doesNotMatch(JSON.stringify(report),/analysisReceipt|sample-job|example-901|23\.1|可能受|sample-b/);
+  assert.doesNotMatch(disclosureText(report),/analysisReceipt|sample-job|example-901|23\.1|可能受|sample-b/);
   await read(h.call(journal,{eventId:'drop',op:'withdraw',demandVersion:'r2',baseVersion:1,id:first.id}));
   // Published editions survive correction or withdrawal, including ordinary edits.
   await h.write(2,change({...shared,title:'名称更新'}));

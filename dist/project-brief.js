@@ -879,6 +879,12 @@ globalThis.ProjectBrief=(()=>{
               failStale('原分析来源已停用或无可用分析，未自动切换其他问题。可查看全部题核对最新状态。','route',true);
               return;
             }
+            if(!demoMode&&data.sourceState==='disabled'){
+              cards=[];next=null;records=[];more=null;selection=null;staleDirect=null;staleDirectKind='';
+              node.hidden=false;
+              node.innerHTML='<section class="v-card vb-box vb-disabled" data-vb-disabled aria-live="polite"><div class="v-line"><h2>Agent 分析</h2><button type="button" class="v-link" data-vb="reload">重新读取</button></div><p class="v-dim">分析来源已停用，原数据暂不可见。重新启用后可点「重新读取」恢复核对。</p></section>';
+              return;
+            }
             node.replaceChildren();node.hidden=true;return;
           }
           if(history){

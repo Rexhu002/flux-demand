@@ -5,6 +5,8 @@ import {agentDigest} from './project-revisions.mjs';
 import {readWorkspaceDocument,workspaceHeaders} from './workspace-projects.mjs';
 import {readWorkspaceFile,workspaceFileInfo} from './workspace-files.mjs';
 import {captureSelection,workspaceAnalysis} from './workspace-analysis.mjs';
+import {formatWorkspaceReport} from './workspace-report.mjs';
+import {analysisScopeKey} from './workspace-quote.mjs';
 
 function fail(status,message){throw Object.assign(Error(message),{status});}
 const invalid=()=>fail(400,'请检查项目、引用版本和草稿范围。');
@@ -77,7 +79,26 @@ export async function saveWorkspaceWork(db,scope,patch,previous={}){
   return next;
 }
 
-export async function resumeWorkspace(db,scope,work){
+// A saved draft is a historical observation, even when the owner later edits
+// the conversation's selection. Never compare unrelated results as a revision.
+async function checkDraft(evidence,project,selection,analysis,version,arms){
+  if(!project||globalThis.ProjectDocs.stable(selection)!==globalThis.ProjectDocs.stable(evidence.selection)||
+      analysis?.state==='stale')
+    return {state:'scope_changed',message:'分段或分析条件已变化，请保留原稿并重新选择口径。'};
+  if(!arms||version!==project.version||!analysis?.dataVersion)
+    return {state:'unavailable',message:'当前无法核对原稿，请稍后重试。'};
+  const report=formatWorkspaceReport(project,selection,analysis);
+  if(await analysisScopeKey(report,arms)!==evidence.scopeVersion)
+    return {state:'scope_changed',message:'实验配置或统计范围已变化，请另存新分析。'};
+  const c=analysis.selectedCoverage||analysis.coverage;
+  if(!analysis.summary||c.failed||c.incomplete||!c.comparable)
+    return {state:'waiting',message:'当前结果有缺口，原稿已保留。'};
+  if(analysis.dataVersion===evidence.analysis.dataVersion)
+    return {state:'current',message:'当时依据与当前结果一致。'};
+  return {state:'changed',message:'同一口径有新数据，请对照原稿核实。',markdown:report.markdown};
+}
+
+export async function resumeWorkspace(db,scope,work,draft){
   const files=[],documents=[];
   const rows=await summaries(db,scope,work.projects.map(p=>p.id));
   const projects=rows.map((p,i)=>({...p,changed:!sameWorkspaceProject(work.projects[i],p)}));
@@ -91,8 +112,13 @@ export async function resumeWorkspace(db,scope,work){
     documents.push(current?{...ref,title:d.title,latestVersion:d.latestVersion,state:d.version===d.latestVersion?'current':'updated'}:
       {...ref,state:'missing'});
   }
-  const analysis=work.selection?await workspaceAnalysis(db,scope,work.selection):null;
-  return {projects,documents,files,analysis};
+  let version,arms;
+  const verified=(_,v,a)=>{version=v;arms=a;};
+  const analysis=work.selection?await workspaceAnalysis(db,scope,work.selection,verified):null;
+  const live={projects,documents,files,analysis};
+  if(draft)live.draftCheck=await checkDraft(draft,projects.find(p=>p.id===draft.selection.projectId),
+    work.selection,analysis,version,arms);
+  return live;
 }
 
 async function excerpt(db,scope,work,input){

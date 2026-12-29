@@ -34,7 +34,8 @@ export function workspaceClient({company='default',fetcher=fetch}={}){
       try{options.body=JSON.stringify(body);}catch{invalid();}
     }
     let response;
-    try{response=await fetcher('/api/workspace-'+endpoint+'?'+query,options);}
+    const path=endpoint==='lead-comparison'?'/api/agent/v1/analysis-results':'/api/workspace-'+endpoint;
+    try{response=await fetcher(path+'?'+query,options);}
     catch{throw new WorkspaceClientError('连接中断，请先核对服务端进度。','network_error');}
     const type=response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
     if(response.ok&&download&&type==='application/octet-stream')return response;
@@ -48,6 +49,13 @@ export function workspaceClient({company='default',fetcher=fetch}={}){
     }
     if(download||!result||typeof result!=='object'||Array.isArray(result))
       throw new WorkspaceClientError('流策响应格式有误。','invalid_response',response.status);
+    // Project IDs and record versions can repeat across companies. Keep the
+    // bound company on the SDK report when it moves between callers.
+    if(endpoint==='analysis'){
+      if(result.company!==undefined&&result.company!==company)
+        throw new WorkspaceClientError('报告所属公司不一致。','invalid_response');
+      result.company=company;
+    }
     return result;
   }
 
@@ -120,6 +128,51 @@ export function workspaceClient({company='default',fetcher=fetch}={}){
     return request('files',{id,version,...(download?{view:'download'}:{})},undefined,download);
   };
   return {
+    // Optional, read-only comparison of two analysis receipts. Never forward
+    // the report, its text, work notes or the user's model conversation.
+    compareLeads:async input=>{
+      const {projectId,report,question,receipts}=fields(input,['projectId','report','question','receipts']);
+      const id=projectId??report?.projectId;
+      if(!positive(id)||question!==undefined&&(typeof question!=='string'||!/^[\w.:-]{1,100}$/.test(question))||
+        receipts!==undefined&&(!Array.isArray(receipts)||receipts.length!==2||receipts[0]===receipts[1]||
+          !receipts.every(s=>typeof s==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(s))))invalid();
+      const params={view:'lead-comparison',demandId:id,...(question?{question}:{}),...(receipts?{receipts:receipts.join(',')}:{})};
+      const a=report?.analysis,c=a?.selectedCoverage||a?.coverage,s=report?.selection;
+      const mismatch=()=>{throw new WorkspaceClientError('当前报告和两份线索回执无法按相同范围核对。请核对分段、日期、版位和分组。','scope_mismatch');};
+      if(report!==undefined){
+        if(report?.company!==company||report.projectId!==id||s?.projectId!==id||!report.projectVersion||
+          !a?.dataVersion||!['current','exploratory'].includes(a.state)||s.method!=='ordinary'||c?.method!=='ordinary'||
+          c.segment!==s.segment||!c.period||!c.comparable||c.incomplete||c.failed||!c.pairedDays||
+          !Array.isArray(a.groupOptions)||!Array.isArray(s.placements)||!Array.isArray(s.excluded)||
+          ![c.period.start,c.period.through,...s.excluded].every(d=>typeof d==='string'&&/^\d{4}-\d\d-\d\d$/.test(d)))mismatch();
+        params.start=c.period.start;params.through=c.period.through;
+        if(s.excluded.length)params.exclude=s.excluded.join(',');
+      }
+      const r=await request('lead-comparison',params);
+      if(r.schemaVersion!==1||r.view!==params.view||r.company!==company||r.demandId!==String(id)||r.method!=='ordinary'||
+        r.requiresHumanDecision!==true||!Number.isSafeInteger(r.segment)||r.segment<1||!r.demandVersion||
+        !Array.isArray(r.sources)||receipts&&r.sources.length!==2||
+        r.sources.some((x,i)=>!x?.receipt||receipts&&x.receipt!==receipts[i]||question&&x.question?.id!==question)||
+        !['different','matched','missing_base','waiting','choose','not_comparable','needs_review'].includes(r.state)||
+        (['different','matched','missing_base'].includes(r.state)?
+          r.original?.state!==r.state||r.sources.length!==2||!r.original.pairedDays||!r.original.pairs?.length||
+          !Array.isArray(r.original.changes)||r.lineage?.independence!=='unknown'||!report&&r.exploration:
+          !!(r.original||r.exploration)))
+        throw new WorkspaceClientError('未取得对应项目的两路线索核对，请确认服务版本。','invalid_response');
+      if(report){
+        if(r.segment!==s.segment||r.demandVersion!==report.projectVersion)mismatch();
+        const actual=r.exploration||r.original;
+        if(actual){
+          const places=r.sources[0]?.scope?.placements;
+          if(!Array.isArray(places)||!Array.isArray(r.arms)||!(s.placements.length?s.placements.length===places.length&&s.placements.every(p=>places.includes(p)):r.allPlacements)||
+            a.groupOptions.length!==r.arms?.length||!a.groupOptions.every(g=>r.arms.some(h=>g.id===h.id&&g.role===h.role))||
+            actual.startDate!==params.start||actual.endDate!==params.through||actual.pairedDays!==c.pairedDays||
+            actual.excludedDates?.length!==c.period.excludedCount||
+            !Array.isArray(actual.excludedDates)||!s.excluded.every(d=>actual.excludedDates.includes(d)))mismatch();
+        }
+      }
+      return r;
+    },
     listProjects:async(filters={})=>request('projects',fields(filters,projects)),
     listDocuments:async(filters={})=>request('projects',{view:'documents',...fields(filters,projects)}),
     readDocument:async({projectId,id,version}={})=>request('projects',{view:'document',projectId,id,version}),
@@ -144,6 +197,18 @@ export function workspaceClient({company='default',fetcher=fetch}={}){
       return request('prds',{view:'analysis-checks',...data});
     },
     analyzeExperiment:async input=>request('analysis',{},project(input,['selection'])),
+    // Never post client-rendered numbers or Markdown as historical evidence.
+    saveAnalysisDraft:async input=>{
+      const {report,eventId,draft}=fields(input,['report','eventId','draft']);
+      if(!positive(report?.projectId)||!report.projectVersion||report.selection?.projectId!==report.projectId||
+        !report.analysis?.asOf||!report.analysis.dataVersion||typeof eventId!=='string'||!/^[-\w]{1,80}$/.test(eventId)||
+        draft!==undefined&&(typeof draft!=='string'||draft.length>12000||draft.includes('\0')))invalid();
+      const {projectId,projectVersion,selection,analysis:{dataVersion,asOf}}=report;
+      const saved=await request('threads',{}, {op:'saveAnalysisDraft',projectId,projectVersion,selection,dataVersion,asOf,eventId,draft});
+      if(typeof saved.id!=='string'||!/^[-a-zA-Z0-9_]{1,80}$/.test(saved.id)||!positive(saved.revision)||typeof saved.replayed!=='boolean')
+        throw new WorkspaceClientError('请按项目回看个人草稿，核对保存状态。','invalid_response');
+      return saved;
+    },
     // Show the proposed document and diff before asking for confirmation.
     // Pass the original input, matching approval and one stable eventId on apply.
     previewPrd:input=>prd('preview',input),

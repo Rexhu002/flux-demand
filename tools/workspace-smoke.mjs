@@ -78,19 +78,24 @@ async function planAndAnalyze(sdk){
   const second=await sdk.applyPrd({projectId,change,approval:edit.approval,confirmed:true,eventId:crypto.randomUUID()});
   assert.equal(second.version,2);
   const selection={excluded:[dates[1]]};
-  const {analysis,markdown}=await sdk.analyzeExperiment({projectId,selection});
+  const report=await sdk.analyzeExperiment({projectId,selection});
+  const {analysis,markdown}=report;
   assert.equal(analysis.state,'exploratory');
   assert.equal(analysis.defaultAnalysis.coverage.pairedDays,3);
   assert.equal(analysis.defaultAnalysis.summary.comparisons[0].relative,40);
   assert.equal(analysis.selectedCoverage.pairedDays,2);
   assert.equal(analysis.summary.comparisons[0].relative,20);
   assert.ok(markdown.includes(dates[1]),'exclusion is disclosed');
+  const saveDraft={report,eventId:crypto.randomUUID(),draft};
+  const receipt=await sdk.saveAnalysisDraft(saveDraft);
+  assert.equal(receipt.replayed,false);
+  assert.equal((await sdk.saveAnalysisDraft(saveDraft)).replayed,true);
   const append={projectId,change:{operation:'append',id,version:second.version},source:{type:'analysis',selection}};
   const third=await sdk.previewPrd(append);
   assert.ok(third.preview.body.includes(markdown));
   const saved=await sdk.applyPrd({...append,approval:third.approval,confirmed:true,eventId:crypto.randomUUID()});
   assert.equal(saved.version,3);
-  return {id,bodies:[create.change.body,edit.preview.body,third.preview.body]};
+  return {id,bodies:[create.change.body,edit.preview.body,third.preview.body],draftId:receipt.id,markdown};
 }
 
 async function exercise(label,start,workspaceClient){
@@ -120,6 +125,11 @@ async function exercise(label,start,workspaceClient){
     const {items}=await sdk.listPrds({projectId,q:'排序'});
     assert.equal(items.length,1);
     assert.equal(items[0].version,3);
+    const old=await sdk.resumeThread({id:plan.draftId});
+    assert.equal(old.live.draftCheck.state,'current');
+    assert.equal(old.thread.work.draft,draft);
+    assert.equal(old.turns[0].evidence.markdown,plan.markdown);
+    await call(threads+'?id='+plan.draftId,null,404,'peer');
     for(const [index,text] of plan.bodies.entries()){
       const {document}=await sdk.readDocument({projectId,id:plan.id,version:index+1});
       assert.equal(document.text,text);
@@ -162,6 +172,12 @@ async function exercise(label,start,workspaceClient){
     assert.match(all.after,/\+50.00%/);
     assert.match(filtered.before,/\+20.00%/);
     assert.match(filtered.after,/\+35.00%/);
+    const reopened=await sdk.resumeThread({id:plan.draftId});
+    assert.equal(reopened.live.draftCheck.state,'changed');
+    assert.match(reopened.live.draftCheck.markdown,/\+50\.00%[\s\S]*\+35\.00%/);
+    assert.deepEqual(reopened.turns,old.turns);
+    assert.equal(reopened.thread.work.draft,draft);
+    console.log('PASS '+label+' — private weekly draft, replay, restart, unchanged evidence and current correction');
     const {thread:reviewThread}=await sdk.createThread({work:{projectIds:[projectId],documents:[{...pointer,version:3}]}});
     const preview=await sdk.preview({id:reviewThread.id,revision:reviewThread.revision,model:'demo',
       question:'复核两种范围',quoteReview:review.target});

@@ -297,3 +297,30 @@ test('self-hosted CLI prepares all shared comparisons only after three paired da
     assert.equal((await owner('/api/workspace')).revision,3);
   },{materials:true});
 });
+
+test('compare-leads reads two scoped receipts through localhost without sharing a user session',async()=>{
+  await rehearseProject(async({url,apps,client,snapshot,result,owner})=>{
+    const env={LOCAL_FLOWDESK_URL:url,LOCAL_FLOWDESK_COMPANY:'default',LOCAL_FLOWDESK_TOKEN:apps.reader};
+    const command='compare-leads 1001';
+    await run(command,{...env,LOCAL_FLOWDESK_TOKEN:apps.signals},null,'HTTP_403');
+    await run(command+' --receipts a,b',env,null,'INVALID_ARGUMENT');
+    await run(command+' --question x --question y',env,null,'INVALID_ARGUMENT');
+    const {startDate,endDate}=result.scope;
+    const days=Array.from({length:3},(_,i)=>new Date(Date.parse(startDate)+86400000*i).toISOString().slice(0,10));
+    const post=(id,valid)=>client.analysis(snapshot,{...result,analysisId:id,question:{id:'valid-leads',label:'有效线索'},
+      skill:{id,version:'1'},scope:{...result.scope,aggregation:'group_sum'},
+      provenance:{...result.provenance,provider:id},qualityChecks:[],inferences:[],recommendations:[],limitations:[],
+      facts:[{key:'deep',label:'深转化',unit:'次',values:{'arm-1':120,'arm-2':144}}],
+      leadDays:days.map(date=>({date,unlinked:0,duplicates:0,conflicts:0,
+        groups:{'arm-1':{spend:1400,deep:40,valid:28},'arm-2':{spend:1512,deep:48,valid}}}))});
+    const l=await post('report',32),r=await post('warehouse',24);
+    const initial=await run(command,env);
+    assert.equal(initial.state,'different');assert.equal(initial.lineage.relation,'same_connector');
+    assert.equal(initial.original.pairs[0].opposite,true);
+    const pinned=command+' --receipts '+l.id+','+r.id;
+    const scope=await run(pinned+' --question valid-leads --exclude '+days[1],env);
+    assert.deepEqual(scope.original,initial.original);assert.equal(scope.exploration.pairedDays,2);
+    assert.equal((await run(command+' --range '+days[1]+','+endDate,env)).exploration.changes.length,2);
+    assert.equal((await owner('/api/workspace')).revision,1);
+  });
+});

@@ -7,6 +7,7 @@ const help=`流策 · 个人工作台  node adapters/workspace/desk.mjs 命令 [
   projects [搜索词] [偏移量]           prds 项目 [搜索词]
   sessions 项目 [偏移量]               resume 会话ID [早于回合版本]
   read 项目 文档 [版本]                analyze 项目 [筛选.json]
+  save-draft 项目 [筛选.json] [补充.md] [--confirm]
   versions 项目 文档 [早于版本]        compare 项目 文档 原版本 目标版本
   create 项目 标题 正文.md             edit|append 项目 文档 版本 正文.md
   rename 项目 文档 版本 标题           archive|unarchive 项目 文档 版本
@@ -21,6 +22,7 @@ const help=`流策 · 个人工作台  node adapters/workspace/desk.mjs 命令 [
 review 默认只读新旧结果。指定模型时可单独确认解读，加 --confirm 并确认 SAVE 后只更新实验数据。
 suggest、interpret 和带模型的 review 在键入 SEND 后才新建个人会话并调用模型。
 sessions 查看项目的个人会话。resume 只读回看，保留草稿和下一步，不发送到模型。
+save-draft 预览实验周报。加 --confirm 并键入 SAVE 后保存到个人会话，保留当时依据，无需模型。
 含 AI 标记的方案仅可继续改写选中行，该行不作为已确认的事实。restore 省略旧版本时恢复上一版。
 用 prds 查文档编号及版本。写操作默认仅预览，加 --confirm 后仍需本人在终端确认。
 仅限自托管个人 owner。环境变量 FLOWDESK_DESK_ORIGIN（HTTPS 或本机回环）、
@@ -160,6 +162,13 @@ export async function desk(args,{env=process.env,input=process.stdin,output=proc
     if(thread.work.nextStep)print('下一步\n'+thread.work.nextStep);
     if(!turns.length)print('本页暂无回合。');
     for(const turn of turns){
+      if(turn.evidence?.kind==='analysisDraft'){
+        print('实验周报 · 当时依据 · '+at(turn.createdAt)+'\n'+selectionLabel(turn.evidence.selection)+'\n'+turn.evidence.markdown);
+        const check=live.draftCheck;
+        print(check?.message||'暂时无法核对这份草稿。');
+        if(check?.state==='changed')print('当前结果（未改动原稿）\n'+check.markdown);
+        continue;
+      }
       print('回合 '+turn.revision+' · '+at(turn.createdAt)+(turn.answer?' · 我的提问':' · 个人笔记')+'\n'+turn.question);
       const {analysis,selection:recorded,quoteReview}=turn.evidence||{};
       if(analysis&&recorded){
@@ -257,6 +266,22 @@ export async function desk(args,{env=process.env,input=process.stdin,output=proc
       print('数据版本 '+item.dataVersion+'\n预览更新  refresh '+p+' '+id+' '+version+' '+item.version);
     }
     return;
+  }
+  if(cmd==='save-draft'){
+    count(1,3);
+    const conditions=id&&/\.json$/i.test(id);
+    check(!v||conditions);
+    const note=conditions?v:id;
+    const draft=note?await file(note):'';
+    check(draft.length<=12000&&!draft.includes('\0'),'个人补充最多 12000 字。');
+    const report=await client.analyzeExperiment({projectId,selection:conditions?await file(id,true):undefined});
+    print(scope+' · 项目 '+p+' · 实验周报（仅本人）\n'+report.markdown);
+    if(draft)print('个人草稿\n'+draft);
+    if(!confirm)return print('仅预览，未保存。');
+    if(!await accept('将当时的结果与补充保存到本人的会话？','SAVE'))return print('已取消。');
+    print('若连接中断，先用 sessions '+p+' 核对保存结果。');
+    const saved=await client.saveAnalysisDraft({report,draft,eventId:crypto.randomUUID()});
+    return print('已保存个人周报草稿。回看  resume '+saved.id);
   }
   if(cmd==='analyze'){
     count(1,2);
