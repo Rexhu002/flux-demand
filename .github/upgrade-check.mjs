@@ -272,6 +272,58 @@ async function checkAnalysisDraftUpgrade(){
   }
   console.log('PASS previous review, private weekly draft, rollback edit and correction on re-upgrade');
 }
+// The same decision-only reader keeps its old projection. Discovering work
+// requires fresh consent even when reusing its connector ID and token.
+async function checkResumeUpgrade(){
+  const file=join(scratch,'resume.sqlite'),company='default',url='https://local.test';
+  const reader={id:'previous',token:crypto.randomUUID(),company,label:'接续演练',demandIds:['1'],decisionIndex:true,
+    actions:['project.context.read','project.memory.read','project.memory.lookup']};
+  const settings={FLOWDESK_OWNER_SUBJECT:admin.subject,FLOWDESK_PROXY_KEY:'fixture'};
+  const visit=async(dir,run)=>{
+    const env={...settings,FLOWDESK_AGENT_CONNECTORS:JSON.stringify([reader])};
+    const {agentApi}=await import(pathToFileURL(join(dir,'server/agent.mjs')));
+    const {projectClient}=await import(pathToFileURL(join(dir,'adapters/project/client.mjs')));
+    const h=await open(dir,file,env);
+    const client=projectClient({url,company,token:reader.token},(u,o)=>agentApi(new Request(u,o),h.db,env));
+    try{await run(h.api,client);}finally{h.close();}
+  };
+  const enable=async api=>{
+    const path='/api/agent/v1/connectors',{connectors:[{generation}]}=await api(path);
+    await api(path,{connector:reader.id,generation,enabled:true});
+  };
+  let decisions;
+  await visit(oldDir,async(api,client)=>{
+    await api('/api/workspace',{revision:0,changes:[{c:'demands',k:'1',v:{...demand,owner:''}}]});
+    await enable(api);
+    const journal='/api/project-memory?id=1';
+    const {version}=await api(journal+'&view=versions');
+    for(const [kind,text] of [['decision','暂缓调整'],['blocker','等待验证']])
+      await api(journal,{op:'add',eventId:'previous-'+kind,demandVersion:version,kind,text});
+    decisions=await client.decisions('1');
+    assert.equal(decisions.total,1);
+  });
+  await visit(newDir,async(api,client)=>{
+    assert.deepEqual(await client.decisions('1',{revision:decisions.revision}),decisions);
+    await assert.rejects(client.resume('1'),{status:403});
+  });
+  reader.resumeIndex=true;
+  await visit(newDir,async(api,client)=>{
+    await assert.rejects(client.resume('1'),{status:401});
+    await enable(api);
+    assert.equal((await client.resume('1')).counts.blocker,1);
+  });
+  await visit(oldDir,async(api,client)=>{
+    await assert.rejects(client.decisions('1'),{status:401});
+    await enable(api);
+    assert.deepEqual((await client.decisions('1')).items,decisions.items);
+  });
+  await visit(newDir,async(api,client)=>{
+    await assert.rejects(client.resume('1'),{status:401});
+    await enable(api);
+    assert.deepEqual((await client.resume('1')).items.map(n=>n.text),['等待验证','暂缓调整']);
+  });
+  console.log('PASS previous decision reader, resume opt-in, rollback consent and re-upgrade');
+}
 try{
   mkdirSync(oldDir);mkdirSync(newDir);
   execFileSync('git',['merge-base','--is-ancestor',baseline,'HEAD'],{cwd:root});
@@ -280,6 +332,7 @@ try{
   execFileSync('tar',['-xf',oldTar,'-C',oldDir]);
   execFileSync(process.execPath,['scripts/package.mjs'],{cwd:root});
   execFileSync('tar',['-xzf',join(root,'outputs/flowdesk.tar.gz'),'-C',newDir]);
+  if(baseline.startsWith('90127e760725'))await checkResumeUpgrade();
   if(baseline.startsWith('1604d14214d7'))await checkAnalysisDraftUpgrade();
   if(baseline.startsWith('fad5ed80c58c'))await checkThreadUpgrade();
   if(baseline.startsWith('f6a57ac'))await checkAnalysisUpgrade();

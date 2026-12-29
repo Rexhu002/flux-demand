@@ -36,7 +36,7 @@ test('Flowdesk CLI rejects credentials in URLs, unknown routes and oversized or 
   const env={LOCAL_FLOWDESK_COMPANY:'default',LOCAL_FLOWDESK_URL:'http://127.0.0.1:1',LOCAL_FLOWDESK_TOKEN:'x'.repeat(48)};
   for(const url of ['https://sensitive:secret@site.example','http://site.example','https://site.example/?secret=1'])
     await run('projects',{...env,LOCAL_FLOWDESK_URL:url},null,'CONFIG_REQUIRED');
-  for(const command of ['approve 1001','context 0','review 1001/decision','context 1001 --all','history 1001 0',
+  for(const command of ['resume 1001 --all','resume 1001 2','resume 1001 --previous 5','approve 1001','context 0','review 1001/decision','context 1001 --all','history 1001 0',
     'questions 1001 -1','evidence 1001 ../secret','projects --all 1','submit 1001 --url',
     'note 1001 ../secret 1','note 1001 thread','note 1001 thread 0','note 1001 thread 9007199254740992','note 1001 thread 1 --all']){
     await run(command,env,null,'INVALID_ARGUMENT');
@@ -160,6 +160,15 @@ test('real CLI reads a minimal project, receives independent evidence, and queue
     assert.equal((await both('decisions 1001 1 '+directory.revision)).total,1);
     await both('decisions 1001 2',null,'INVALID_ARGUMENT');
     await get('decisions 1001',null,'HTTP_403');
+    const session=await both('resume 1001');
+    assert.equal(session.counts.progress,1);assert.equal(session.counts.decision,1);
+    assert.equal(session.needsReview,1);
+    assert.equal(session.items.find(n=>n.category==='decision').reason,'new_analysis');
+    assert.equal(session.items.find(n=>n.category==='progress').text,'项目同步 5');
+    assert.doesNotMatch(JSON.stringify(session),/暂不调整|项目同步 4|sample-job|A1|B2/);
+    assert.deepEqual(await both('resume 1001 1 '+session.revision),session);
+    assert.equal((await both('resume 1001 --previous')).previous,'missing_grant');
+    await get('resume 1001',null,'HTTP_403');
     const lookup='note 1001 '+note.id+' ';
     assert.deepEqual((await both(lookup+note.version)).note,note);
     await both(lookup+2,null,'HTTP_404');

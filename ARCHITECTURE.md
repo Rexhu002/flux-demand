@@ -80,7 +80,8 @@
 
 | 可操作的入口 | 事实与计算 | 边界 |
 | --- | --- | --- |
-| 项目决定目录 | [决定查询](server/agent-projects.mjs) → [当前手记与订正](server/project-lineage.mjs) + [同题分析](server/analysis-questions.mjs) | 独立授权，按项目编号读取本段及项目级共享人工决定。按手记当前版分页，证据失效时只显示待核对。旧版上下文仍只取近期五条 |
+| [按项目编号接续](scripts/项目分析接入.md#只给项目编号接着做) | [共用索引](server/agent-project-index.mjs) → [客户端](adapters/project/client.mjs) | 同一次读取核验授权、当前共享记录、跟进状态和依据，按类别交错分页。可另查[前期交接](server/project-lineage.mjs)并复核两边版本。无新存储或模型调用。 |
+| 项目决定目录 | [决定查询](server/agent-project-index.mjs) → [当前手记与订正](server/project-lineage.mjs) + [同题分析](server/analysis-questions.mjs) | 独立授权，按项目编号读取本段及项目级共享人工决定。按手记当前版分页，证据失效时只显示待核对。旧版上下文仍只取近期五条 |
 | 单条约定的依据 | [追溯](server/review-trace.mjs) → [共享复核材料与精确手记](server/agent-projects.mjs) + [关联分析](server/decision-review.mjs) | 选择单个约定，复用全部比较。返回前共同核验项目、手记、跟进、分析版本及授权。见[单项测试](tests/review-trace.test.mjs)与[关联分析测试](tests/decision-review.test.mjs)。 |
 | 域内待看清单 | [读者处理状态](adapters/project/review-inbox.mjs) → [共享变化](adapters/project/review-changes.mjs) → [当前简报](adapters/project/review-daily.mjs) | [可选本机存储](adapters/project/review-local.mjs)仅保存签名进度，乐观并发检查。复核目录补充天数目标与配对缺口，沿用原授权和材料。见 [生命周期验证](tests/review-inbox.test.mjs)。 |
 | 每日实验简报 | [域内简报](adapters/project/review-daily.mjs) → [一次完整读取](adapters/project/review-changes.mjs) → [按版本读取材料](adapters/project/client.mjs) | 预览按风险、订正、人工前提、可复核和等待排序。结束前核对目录版本与时效。只有宿主持有检查点，不在流策部署调度或发送任务。 |

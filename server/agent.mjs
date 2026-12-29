@@ -28,7 +28,7 @@ async function agentRegistry(env){
   const inputs=JSON.parse(env.FLOWDESK_AGENT_CONNECTORS||'[]');
   const keys=new Set(),tokens=new Set(),registry=[];
   if(!Array.isArray(inputs)||inputs.length>100)throw Error();
-  for(const {id,company,label,token,demandIds,actions:required=['schedule.update'],optionalActions=[],reviewMaterials=false,decisionIndex=false} of inputs){
+  for(const {id,company,label,token,demandIds,actions:required=['schedule.update'],optionalActions=[],reviewMaterials=false,decisionIndex=false,resumeIndex=false} of inputs){
     // V2.2 rejects the entire registry on an unknown required action. This one
     // opt-in extension is only for a separate context reader. Include it in
     // the *effective* grant so upgrading cannot activate a preexisting token.
@@ -59,6 +59,10 @@ async function agentRegistry(env){
       if(!['project.memory.read','project.memory.lookup'].every(k=>actions.includes(k)))throw Error();
       actions.push('project.decisions.read');
     }
+    // Discovering open work and reviewed hypotheses is a separate grant.
+    // The previous decision reader must not silently gain this capability.
+    if(typeof resumeIndex!=='boolean'||resumeIndex&&!decisionIndex)throw Error();
+    if(resumeIndex)actions.push('project.resume.read');
     const digest=await agentDigest(token);
     const scope=[key,digest,[...demandIds].sort()];
     if(actions.length!==1||actions[0]!=='schedule.update')scope.push([...actions].sort());

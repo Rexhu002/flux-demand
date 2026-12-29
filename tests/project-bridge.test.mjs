@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {disclosureText} from './disclosure-text.mjs';
 import {openDatabase} from '../server/sqlite.mjs';
 import {workbenchApi} from '../server/member-access.mjs';
 import {agentApi} from '../server/agent.mjs';
@@ -544,15 +545,11 @@ test('two producers using the same question and three arms do not share a refere
   assert.deepEqual((await r.questions('1001')).items,[a]);
 });
 
-// The fixture's 23.1% must stay private. ISO seconds such as :23.197Z
-// are not that metric. Ignore only full timestamp values, not free text.
-function disclosureText(record){
-  return JSON.stringify(record,(_,v)=>typeof v==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(v)?'<iso>':v);
-}
 test('a timestamp cannot mimic a private metric, but both text and numeric disclosures remain detectable',()=>{
-  const at='2026-12-29T05:53:23.197Z';
-  assert.doesNotMatch(disclosureText({at}),/23\.1/);
-  for(const value of [23.1,'有效率 23.1%',at+' 23.1%'])assert.match(disclosureText({at,value}),/23\.1/);
+  for(const [at,metric,pattern] of [['2026-12-29T05:53:23.197Z',23.1,/23\.1/],['2026-12-29T14:13:31.525Z',31.5,/31\.5/]]){
+    assert.doesNotMatch(disclosureText({at}),pattern);
+    for(const value of [metric,'有效率 '+metric+'%',at+' '+metric+'%'])assert.match(disclosureText({at,value}),pattern);
+  }
 });
 
 const noteReader={...readingApp,id:'linked-reader',token:'m'.repeat(48),
@@ -1421,7 +1418,7 @@ test('only an authorized manager sees an explicitly disabled matching analysis s
 });
 
 test('a disputed source hides the original conclusion; private entries stay out of a reopened project',async t=>{
-  const h=await host(t,[directoryReader]),r=projectClient({...directoryReader,url},h.send);
+  const h=await host(t,[directoryReader,resumeReader]),r=projectClient({...directoryReader,url},h.send);
   await marked(h);
   const first=await r.decisions('1001');
   // Simulate an outstanding correction on a retained edition without changing the note.
@@ -1433,6 +1430,10 @@ test('a disputed source hides the original conclusion; private entries stay out 
   await assert.rejects(r.decisions('1001',{revision:first.revision}),{status:409});
   const held=await r.decisions('1001');
   assert.equal(held.items[0].reason,'correction_pending');
+  const paused=await projectClient({...resumeReader,url},h.send).resume('1001');
+  assert.equal(paused.needsReview,2);
+  assert.ok(paused.items.every(n=>n.reason==='correction_pending'));
+  assert.doesNotMatch(JSON.stringify(paused),/先不放量|等够|analysisReceipt|questionKey/);
   assert.doesNotMatch(JSON.stringify(held),/先不放量|analysisReceipt|questionKey/);
   await h.write(1,change({...row,visibility:'private'}));
   await assert.rejects(r.decisions('1001'),{status:404});
@@ -1461,4 +1462,233 @@ test('a live source or a changed registration never displays a retired-source wa
     return prepare(sql);
   });
   assert.equal((await read(h.call(questions))).sourceState,undefined);assert.ok(raced);
+});
+
+const resumeReader={...directoryReader,id:'resume-reader',token:'z'.repeat(48),resumeIndex:true};
+const resumePath='projects/1001/resume';
+const resumeTask=(id,n,status)=>{
+  const at='2025-01-10T01:00:00.000Z';
+  return {c:'feedback',k:id,v:{id,demandId:1001,text:'跟进正文不对外',owner:'',dueDate:'',meetingDate:'2025-01-09',
+    meeting:'',status,createdAt:at,updatedAt:at,updates:[],sourceMemory:{id:n.id,version:n.version}}};
+};
+test('resume from only the project ID keeps open work, counterexamples and the latest progress after 100 updates',async t=>{
+  const h=await host(t,[resumeReader]);
+  const add=async(kind,id,text)=>(await read(h.call(journal,addNote(kind,id,text)))).item;
+  const verify=(n,state,result)=>read(h.call(journal,{op:'verify',id:n.id,baseVersion:1,eventId:'v-'+n.id,demandVersion:'r1',state,result}));
+  await add('decision','hold','先保持原流量');
+  await add('blocker','block','缺少真实入组量');
+  await add('action','todo','等待补充数据');
+  const work=await add('action','working','核对线索');
+  const done=await add('action','done','已完成的记录');
+  const resolved=await add('blocker','solved','已解决的阻塞');
+  await verify(resolved,'resolved','已恢复');
+  await add('hypothesis','why','可能受时段影响');
+  await verify(await add('hypothesis','fail','扩大覆盖有助于转化'),'refuted','实际未获支持');
+  await verify(await add('hypothesis','good','首屏更易点击'),'supported','已有依据');
+  await h.write(1,resumeTask('task1',work,'跟进中'),resumeTask('task2',done,'已处理'));
+  for(let i=0;i<100;i++)await add('progress','later-'+i,'活动记录 '+i);
+  let reads=0;
+  const client=projectClient({...resumeReader,url},(u,o)=>{reads++;assert.equal(o.method,'GET');return h.send(u,o);});
+  const r=await client.resume('1001');
+  assert.equal(reads,1);
+  assert.equal(r.title,row.title);assert.equal(r.projectState,'实验中');
+  assert.equal(r.total,8);assert.equal(r.next,null);assert.equal(r.segment,1);
+  assert.equal(r.requiresHumanDecision,true);
+  assert.deepEqual(r.counts,{blocker:1,decision:1,action:1,followup:1,hypothesis:1,refuted:1,supported:1,progress:1});
+  assert.equal(r.items.find(i=>i.category==='followup').followupStatus,'跟进中');
+  assert.equal(r.items.find(i=>i.category==='refuted').result,'实际未获支持');
+  assert.equal(r.items.find(i=>i.category==='progress').text,'活动记录 99');
+  assert.doesNotMatch(JSON.stringify(r),/sample-b|跟进正文|已完成的记录|已解决的阻塞|活动记录 98|author|actor|example-901|example\/guide/);
+  assert.equal((await read(h.call('/api/workspace'))).revision,2);
+  await h.write(2,resumeTask('task1',work,'已处理'));
+  await assert.rejects(client.resume('1001',{revision:r.revision}),{status:409});
+  const current=await client.resume('1001');
+  assert.equal(current.total,7);assert.equal(current.counts.followup,0);
+  assert.ok(!current.items.some(n=>n.id===work.id||n.id===done.id));
+});
+
+test('resume has separate consent, cannot mutate, and respects visibility, segment and current versions',async t=>{
+  const west={...resumeReader,company:'west',token:'y'.repeat(48)};
+  const h=await host(t,[resumeReader,west,directoryReader,lookup]),r=projectClient({...resumeReader,url},h.send);
+  assert.ok((await r.capabilities()).actions.includes('project.resume.read'));
+  for(const who of [root,directoryReader.token,lookup.token,tokens[0]])await read(h.call(resumePath,null,who),403);
+  await read(h.call(resumePath,{},resumeReader.token),404);
+  for(const suffix of ['?page=2','?revision=abc','?page=1&page=2','?private=1','?includePrevious=1'])
+    await read(h.call(resumePath+suffix,null,resumeReader.token),422);
+  for(const id of ['1002','1003','1004','1006'])await assert.rejects(r.resume(id),{status:404});
+  const empty=await r.resume('1001',{includePrevious:true});
+  assert.equal(empty.total,0);assert.deepEqual(empty.items,[]);assert.equal(empty.previous,'missing_grant');
+  assert.ok(!empty.earlier);
+  await read(h.west.call(journal,addNote('blocker','first','仅西区')));
+  await read(h.call(journal,addNote('blocker','first','本区阻塞')));
+  const w=projectClient({...west,url},h.send);
+  assert.equal((await w.resume('1001')).items[0].text,'仅西区');
+  const first=await r.resume('1001');
+  assert.equal(first.items[0].text,'本区阻塞');
+  await assert.rejects(w.resume('1001',{revision:first.revision}),{status:409});
+  await read(h.call(journal,{op:'correct',id:first.items[0].id,baseVersion:1,demandVersion:'r1',
+    eventId:'replace',kind:'blocker',text:'待复查'}));
+  await assert.rejects(r.resume('1001',{revision:first.revision}),{status:409});
+  assert.deepEqual((await r.resume('1001')).items.map(n=>[n.text,n.version]),[['待复查',2]]);
+  await read(h.call(journal,{op:'withdraw',id:first.items[0].id,baseVersion:2,demandVersion:'r1',eventId:'del'}));
+  assert.equal((await r.resume('1001')).total,0);
+  await read(h.call(journal,addNote('action','old','第一段待办')));
+  await h.write(1,change({...row,sidStart:'2020-11-23',expStart:'2020-11-24',
+    segmentHistory:[{number:1,start:row.sidStart,closed:'2020-11-23',sid:'sample-b1'}]}));
+  const next=await r.resume('1001');
+  assert.equal(next.segment,2);assert.equal(next.total,0);
+  await h.write(2,change({...row,visibility:'private'}));
+  await assert.rejects(r.resume('1001'),{status:404});
+  const {version}=await read(h.call(journal+'&view=versions'));
+  await read(h.call(journal,{...addNote('hypothesis','secret','私密假设'),demandVersion:version}));
+  await h.write(3,change({...row,visibility:'workspace'}));
+  assert.doesNotMatch(JSON.stringify(await r.resume('1001')),/私密假设|secret/);
+});
+
+test('resume checks both a decision and its action when evidence changes without a project edit',async t=>{
+  const words={...resumeReader,id:'no-evidence',token:'p'.repeat(48),
+    actions:resumeReader.actions.filter(k=>k!=='project.analysis.read')};
+  const h=await host(t,[resumeReader,words]),r=projectClient({...resumeReader,url},h.send);
+  const {attempt}=await marked(h),first=await r.resume('1001');
+  assert.equal(first.needsReview,0);
+  assert.deepEqual(first.items.map(n=>[n.category,n.analysisReceipt]),[['decision',attempt.id],['action',attempt.id]]);
+  const hidden=await projectClient({...words,url},h.send).resume('1001');
+  assert.equal(hidden.needsReview,2);
+  assert.doesNotMatch(JSON.stringify(hidden),/先不放量|等够|analysisReceipt|questionKey|lead-quality/);
+  const ctx=await h.client.context('1001');
+  await h.client.analysis(ctx,analysis(ctx,'new'));
+  await assert.rejects(r.resume('1001',{revision:first.revision}),{status:409});
+  const after=await r.resume('1001');
+  assert.equal(after.needsReview,2);
+  assert.ok(after.items.every(n=>n.state==='needs_review'&&n.reason==='new_analysis'&&
+    n.questionKey===first.items[0].questionKey&&!Object.hasOwn(n,'text')));
+  await h.toggle('app-0',false);
+  await assert.rejects(r.resume('1001',{revision:after.revision}),{status:409});
+  const off=await r.resume('1001');
+  assert.equal(off.needsReview,2);
+  assert.doesNotMatch(JSON.stringify(off),/先不放量|等够|analysisReceipt|questionKey|lead-quality/);
+  await h.toggle(resumeReader.id,false);
+  await assert.rejects(r.resume('1001'),{status:401});
+});
+
+test('resume interleaves categories, pins pages and flags a promoted action edited after conversion',async t=>{
+  const h=await host(t,[resumeReader]),r=projectClient({...resumeReader,url},h.send);
+  await read(h.call(journal,addNote('blocker','data','等水位')));
+  const {item}=await read(h.call(journal,addNote('action','convert','原文')));
+  await h.write(1,resumeTask('active',item,'待跟进'));
+  await read(h.call(journal,{op:'correct',id:item.id,baseVersion:1,demandVersion:'r1',
+    eventId:'new-wording',kind:'action',text:'改后文案'}));
+  for(let i=0;i<28;i++)await read(h.call(journal,addNote('action','a-'+i,'工作 '+i)));
+  const first=await r.resume('1001');
+  assert.equal(first.next,2);assert.equal(first.counts.action,28);assert.equal(first.needsReview,1);
+  assert.equal(first.items[0].category,'blocker');
+  const promoted=first.items.find(n=>n.id===item.id);
+  assert.equal(promoted.reason,'followup_changed');assert.equal(promoted.text,undefined);
+  assert.equal(promoted.followupStatus,'待跟进');
+  const second=await r.resume('1001',{page:2,revision:first.revision});
+  assert.equal(second.next,null);
+  assert.equal(new Set([...first.items,...second.items].map(n=>n.id)).size,30);
+  await assert.rejects(r.resume('1001',{page:2}),/范围版本/);
+  await read(h.call(journal,addNote('progress','sync','最近进展')));
+  await assert.rejects(r.resume('1001',{page:2,revision:first.revision}),{status:409});
+});
+
+test('resume keeps a refutation from an explicitly linked earlier project separate, honoring both grants',async t=>{
+  const reader={...resumeReader,demandIds:['1001','1005'],actions:[...resumeReader.actions,'project.lineage.read','project.handover.read']};
+  const h=await host(t,[reader]),r=projectClient({...reader,url},h.send);
+  const parent='/api/project-memory?id=1005';
+  const {item}=await read(h.call(parent,addNote('hypothesis','prior','降低门槛会提高有效转化')));
+  await read(h.call(parent,{op:'verify',id:item.id,baseVersion:1,demandVersion:'r1',eventId:'disprove',
+    state:'refuted',result:'上期未获支持'}));
+  await read(h.call(journal+'&view=lineage',{op:'link',parent:'1005',parentVersion:'r1',demandVersion:'r1'}));
+  const current=await r.resume('1001');
+  assert.equal(current.previous,'available');assert.equal(current.earlier,undefined);
+  const result=await r.resume('1001',{includePrevious:true});
+  assert.equal(result.total,0);
+  assert.equal(result.earlier.items[0].id,'1005');
+  assert.equal(result.earlier.items[0].category,'counterexample');
+  assert.equal(result.earlier.items[0].result,'上期未获支持');
+  h.env.FLOWDESK_HISTORY_POLICY={default:{links:false}};
+  const closed=await r.resume('1001',{includePrevious:true});
+  assert.equal(closed.previous,'disabled');assert.ok(!closed.earlier);
+  delete h.env.FLOWDESK_HISTORY_POLICY;
+  await h.write(1,change({...row,id:1005,visibility:'private'}));
+  const scoped=await r.resume('1001',{includePrevious:true});
+  assert.doesNotMatch(JSON.stringify(scoped),/上期未获支持|降低门槛/);
+});
+
+test('a correction to only the prior project invalidates a combined resume',async t=>{
+  const reader={...resumeReader,demandIds:['1001','1005'],actions:[...resumeReader.actions,'project.lineage.read','project.handover.read']};
+  const h=await host(t,[reader]),parent='/api/project-memory?id=1005';
+  const {item}=await read(h.call(parent,addNote('hypothesis','prior','前期假设')));
+  await read(h.call(parent,{op:'verify',id:item.id,baseVersion:1,demandVersion:'r1',eventId:'verify',
+    state:'refuted',result:'已被纠正的前期结果'}));
+  await read(h.call(journal+'&view=lineage',{op:'link',parent:'1005',parentVersion:'r1',demandVersion:'r1'}));
+  let historyReads=0;
+  const r=projectClient({...reader,url},async(u,o)=>{
+    const res=await h.send(u,o);
+    if(u.pathname.endsWith('/handover')&&res.ok&&++historyReads===1){
+      await read(h.call(parent,{op:'reopen',id:item.id,baseVersion:2,demandVersion:'r1',eventId:'retract'}));
+    }
+    return res;
+  });
+  const first=await r.resume('1001');
+  await assert.rejects(r.resume('1001',{includePrevious:true}),{status:409});
+  const updated=await r.resume('1001',{includePrevious:true});
+  assert.equal(updated.revision,first.revision);
+  assert.doesNotMatch(JSON.stringify(updated),/已被纠正的前期结果/);
+});
+
+test('resume before launch needs neither an experiment nor a document, and a superseded or reopened conclusion disappears',async t=>{
+  const app={...resumeReader,demandIds:['1005']};
+  const h=await host(t,[app]),r=projectClient({...app,url},h.send);
+  await h.write(1,change({...row,id:1005,prdUrl:'',state:'待排期',projectDocs:[],sidStart:'',expStart:'',launchDate:'',experimentArms:undefined}));
+  const id='1005',path='/api/project-memory?id='+id;
+  const {version:demandVersion}=await read(h.call(path+'&view=versions'));
+  const record=b=>read(h.call(path,{...b,demandVersion}));
+  const {item}=await record(addNote('decision','first','旧决定'));
+  const {item:hyp}=await record(addNote('hypothesis','trial','待确认方向'));
+  await record({op:'verify',id:hyp.id,baseVersion:1,eventId:'wrong',state:'refuted',result:'旧结论'});
+  const first=await r.resume(id);
+  assert.equal(first.segment,null);assert.equal(first.counts.refuted,1);
+  await record({op:'reopen',id:hyp.id,baseVersion:2,eventId:'again'});
+  await record({op:'supersede',id:item.id,baseVersion:1,eventId:'replace',text:'重新评估'});
+  const second=await r.resume(id);
+  assert.equal(second.counts.refuted,0);assert.equal(second.counts.hypothesis,1);
+  assert.deepEqual(second.items.map(n=>[n.text,n.version]),[['重新评估',2],['待确认方向',3]]);
+  assert.doesNotMatch(JSON.stringify(second),/旧决定|旧结论/);
+  await assert.rejects(r.resume(id,{revision:first.revision}),{status:409});
+});
+
+test('resume never joins an earlier project to a current read changed in flight',async t=>{
+  const reader={...resumeReader,actions:[...resumeReader.actions,'project.lineage.read','project.handover.read']};
+  const h=await host(t,[reader]);
+  let changeDuringHistory=true,historyReads=0;
+  const r=projectClient({...reader,url},async(u,o)=>{
+    const res=await h.send(u,o);
+    if(u.pathname.endsWith('/handover')&&res.ok&&++historyReads===1){
+      if(changeDuringHistory)await read(h.call(journal,addNote('blocker','late','待核对')));
+      else await h.toggle(reader.id,false);
+    }
+    return res;
+  });
+  await assert.rejects(r.resume('1001',{includePrevious:true}),{status:409});
+  changeDuringHistory=false;historyReads=0;
+  await assert.rejects(r.resume('1001',{includePrevious:true}),{status:401});
+});
+
+test('resume ignores a grant revoked after identity lookup and before the scope query',async t=>{
+  const h=await host(t,[resumeReader]);
+  await read(h.call(journal,addNote('action','link','跟进')));
+  const prepare=h.db.prepare.bind(h.db);
+  let raced=false;
+  t.mock.method(h.db,'prepare',sql=>{
+    if(!raced&&sql.includes('AS MATERIALIZED')&&sql.includes('noteSegment')){
+      raced=true;
+      h.db.batch([prepare("UPDATE agent_connectors SET enabled=0 WHERE company='default' AND connector='resume-reader'")]);
+    }
+    return prepare(sql);
+  });
+  await assert.rejects(projectClient({...resumeReader,url},h.send).resume('1001'),{status:404});
+  assert.ok(raced);
 });

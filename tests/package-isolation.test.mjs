@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {copyFileSync,mkdirSync,mkdtempSync,readFileSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
+import {pathToFileURL} from 'node:url';
 import {dirname,join} from 'node:path';
 import test from 'node:test';
 import {releaseFiles,releaseRoot} from '../scripts/release-files.mjs';
 
-test('release package and hosted assets exclude company additions and refuse listed symlinks',t=>{
+test('release package and hosted assets exclude company additions and refuse listed symlinks',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'flowdesk-release-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const files=releaseFiles();
@@ -24,6 +25,12 @@ test('release package and hosted assets exclude company additions and refuse lis
   const list=execFileSync('tar',['--quoting-style=literal','-tzf',archive],{encoding:'utf8'}).trim().split('\n').sort();
   assert.deepEqual(list,[...files].sort());
   assert.ok(!readFileSync(join(dir,'dist/server/index.js'),'utf8').includes('PRIVATE_TEST_SENTINEL'));
+  // Loading catches module-order errors that a syntax check cannot see.
+  // Hosted Sites must not expose the self-hosted project reader.
+  const {default:worker}=await import(pathToFileURL(join(dir,'dist/server/index.js')));
+  const read=new Request('https://example.invalid/api/agent/v1/projects/1001/resume',
+    {headers:{authorization:'Bearer '+('x'.repeat(48))}});
+  assert.equal((await worker.fetch(read,{})).status,401);
   const before=readFileSync(archive);
   rmSync(join(dir,'server/local-auth.mjs'));
   symlinkSync('company-auth.mjs',join(dir,'server/local-auth.mjs'));

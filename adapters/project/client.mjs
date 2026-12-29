@@ -241,18 +241,64 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
     return result;
   }
   const note=(...args)=>referenced('memory',...args);
-  async function decisions(id,{page=1,revision}={}){
-    if(!Number.isSafeInteger(page)||page<1||page>999999)throw Error('请核对决定页码');
+  async function memoryPage(view,id,{page=1,revision}={}){
+    if(!Number.isSafeInteger(page)||page<1||page>999999)throw Error('请核对项目记录页码');
     checkRevision(page,revision);
-    const r=await api('projects/'+requireId(id)+'/decisions',{page,...(revision?{revision}:{})});
+    const r=await api('projects/'+requireId(id)+'/'+view,{page,...(revision?{revision}:{})});
     if(r.schemaVersion!==1||r.company!==company||r.demandId!==id||r.scope!=='current_shared'||r.page!==page||
+      view==='decisions'&&r.view==='resume'||
       !/^[a-f0-9]{64}$/.test(r.revision)||revision&&revision!==r.revision||
       !Number.isSafeInteger(r.total)||r.total<0||!Array.isArray(r.items)||r.items.length>r.total||
       r.next!==null&&r.next!==page+1||r.items.some(n=>!n||!n.id||!Number.isSafeInteger(n.version)||
         n.version<1||n.segment!==null&&n.segment!==r.segment||
         !(n.state==='recorded'&&typeof n.text==='string'||n.state==='needs_review'&&!Object.hasOwn(n,'text'))))
-      throw Error('项目决定的范围或版本不匹配');
+      throw Error('项目记录的范围或版本不匹配');
     return r;
+  }
+  const decisions=(id,options)=>memoryPage('decisions',id,options);
+  const categories=['blocker','decision','action','followup','hypothesis','refuted','supported','progress'];
+  function checkResume(r){
+    const count=v=>Number.isSafeInteger(v)&&v>=0;
+    const keys=new Set(),totals=r.counts;
+    if(r.view!=='resume'||r.requiresHumanDecision!==true||r.latestProgressOnly!==true||
+      !['available','disabled','missing_grant'].includes(r.previous)||
+      typeof r.demandVersion!=='string'||!r.demandVersion||typeof r.title!=='string'||typeof r.projectState!=='string'||
+      r.segment!==null&&(!count(r.segment)||!r.segment)||!count(r.needsReview)||r.needsReview>r.total||
+      !totals||categories.some(k=>!count(totals[k]))||totals.progress>1||
+      categories.reduce((sum,k)=>sum+totals[k],0)!==r.total||
+      r.next!==(r.total>16*r.page?r.page+1:null)||r.items.length!==Math.max(0,Math.min(16,r.total-16*(r.page-1))))
+      throw Error('请核对项目接续范围和分页');
+    const remaining={...totals};
+    let reviews=r.needsReview;
+    for(const n of r.items){
+      if(typeof n.id!=='string'||!/^[-_a-zA-Z0-9]{1,80}$/.test(n.id)||keys.has(n.id)||
+        !categories.includes(n.category)||remaining[n.category]<1||typeof n.generated!=='boolean'||
+        n.category==='followup'&&!['待跟进','跟进中'].includes(n.followupStatus)||
+        n.state==='needs_review'&&(reviews<1||!['new_analysis','correction_pending','evidence_unavailable','followup_changed'].includes(n.reason)||
+          Object.hasOwn(n,'result'))||n.analysisReceipt&&(!n.question||!/^[a-f0-9]{64}$/.test(n.questionKey)))
+        throw Error('接续记录与项目范围不符');
+      remaining[n.category]--;
+      if(n.state==='needs_review')reviews--;
+      keys.add(n.id);
+    }
+    if(r.total===r.items.length&&reviews)throw Error('需复核记录数不匹配');
+    return r;
+  }
+  async function resume(id,{page=1,revision,includePrevious=false}={}){
+    if(typeof includePrevious!=='boolean'||includePrevious&&page!==1)throw Error('仅可在接续首页附上前期经验');
+    const current=checkResume(await memoryPage('resume',id,{page,revision}));
+    if(!includePrevious||current.previous!=='available')return current;
+    // A prior project is context only. Never merge its facts into this
+    // segment. Recheck the current snapshot after the independent read.
+    const earlier=await handover(id);
+    const [snapshot,confirmed]=await Promise.all([
+      memoryPage('resume',id,{page,revision:current.revision}),handover(id)
+    ]);
+    const fresh=checkResume(snapshot);
+    if(JSON.stringify(confirmed)!==JSON.stringify(earlier)||fresh.previous!=='available'||!earlier.enabled||earlier.demandVersion!==fresh.demandVersion||
+      earlier.items.some(item=>item.id===id||!(item.depth>=1)))
+      throw Object.assign(Error('项目信息或前期依据已变，请重新核对'),{status:409});
+    return {...fresh,earlier};
   }
   const decisionReview=(...args)=>referenced('decision-review',...args);
   const projectIndex=route=>async(id,page=1,ref)=>{
@@ -363,7 +409,7 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
       source:{kind:'agent',authorRef:'project-client',occurredAt},evidenceType:action==='schedule.update'?'plan':'statement'});
   }
   const recordMaterial=(id,record)=>api('projects/'+requireId(id)+'/material-receipts',{},record);
-  const client={recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,decisions,correctionPreview,lineage,handover,citations,impact,references,referenceChecks,readReview,reviewLeads,reviewMaterials,reviewTrace,reviewBrief,reviewBriefAll,decisionReview,questions,question,attention,attentionBatch,history,evidence,analysis,observation,propose};
+  const client={recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,decisions,resume,correctionPreview,lineage,handover,citations,impact,references,referenceChecks,readReview,reviewLeads,reviewMaterials,reviewTrace,reviewBrief,reviewBriefAll,decisionReview,questions,question,attention,attentionBatch,history,evidence,analysis,observation,propose};
   // Keep the basic two-file client usable without the optional tools.
   return {...client,compareLeads,async reviewChanges(checkpoint){
     const {reviewChanges}=await import('./review-changes.mjs');

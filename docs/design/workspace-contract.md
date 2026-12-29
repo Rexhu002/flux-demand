@@ -86,6 +86,20 @@ const restored = await client.analyzeExperiment({
 - 此处只读取已有结果。后台复核继续使用原确认条件。临时选择不自动传播到另一客户端、项目共享记忆或模型。跨端接续使用授权后明确保存的引用。
 - 涨红跌绿配箭头与正负号。CPA 另写「成本下降（正向）」或「成本上升（风险）」。日历跟进写「3 天后（MM-DD）」，实验复核写「满 3 个完整配对日」。
 
+## 只给项目编号换会话
+
+Web 上照常记录共享手记、人工复核假设、把待办转为跟进。无需复制会话或另写交接。自托管的 Codex / AGY 可按[接入说明](../../scripts/项目分析接入.md#只给项目编号接着做)读取同一批记录。
+
+```js
+const current = await client.resume('1001')
+const withHistory = await client.resume('1001', {includePrevious:true})
+```
+
+- 首次只读本期共享记录。核对 `demandVersion` 和 `segment` 后，先看阻塞、决定和未结事项，再看假设及复核方向。仅保留最近一条进展。`counts` 统计完整索引，`next` 非空时还有记录。`needs_review` 只说明需要重新核对，不能恢复旧正文。
+- 前期仅在主动选择、有明确关联且授权允许时另列于 `earlier`。前期反例不能直接推断本期。若前期被修订或本期被改动，客户端丢弃拼接结果，收到 409 时从第一页重新读取。
+- 这是部署侧应用接口。无需给浏览器传应用凭据，也不增加页面写入。权限列表可将 `project.decisions.read` 标为「查找共享决定」，`project.resume.read` 标为「读取项目待办与复核记录」。名称留给前端统一维护。
+- 可在无凭据环境运行 `node adapters/project/check.mjs --resume`，核对模拟项目「推荐卡排序」的阻塞、决定、待办、反例和最新进展。个人草稿、反馈正文、未确认的群消息不进入结果。
+
 ## 缺口与安全降级
 
 [单项目问题目录](../../scripts/项目分析接入.md#页面怎样识别分析来源停用)的服务端可选返回片段如下。适用 `GET /api/agent/v1/analysis-results?view=questions&demandId=1001`，与上方个人 Workspace 的 `analyzeExperiment` 分开。

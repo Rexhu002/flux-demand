@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {disclosureText} from './disclosure-text.mjs';
 import {reviewHost,experiment,day,json,sentence,concurrentReviewPasses,reviewRoster as roster} from './review-fixture.mjs';
 import {tickProjectReviews,reviewInterval} from '../server/review-events.mjs';
 import {agentApi} from '../server/agent.mjs';
@@ -416,6 +417,6 @@ test('a linked decision uses paired observations for its reminder, never the ind
   assert.equal(event.evidence.decision.id,decision.id);
   assert.equal(event.note.id,action.id);
   assert.equal(event.evidence.coverage.pairedDays,3);
-  assert.doesNotMatch(JSON.stringify(event),/31\.5|质量核对|opaque|有效率|analysisReceipt/);
+  assert.doesNotMatch(disclosureText(event),/31\.5|质量核对|opaque|有效率|analysisReceipt/);
   assert.equal((await json(h.call('/api/workspace'))).records.demands[0].state,'实验中');
 });
