@@ -233,6 +233,45 @@ async function checkThreadUpgrade(){
   }
   console.log('PASS previous private notes and draft, unsaved first preview and rollback');
 }
+
+// Old personal clients can still edit the note. Neither that edit nor the
+// upstream correction may rewrite the new server's first-turn evidence.
+async function checkAnalysisDraftUpgrade(){
+  const path=join(scratch,'analysis-draft.sqlite');
+  const {experiment}=await import(pathToFileURL(join(oldDir,'tests/review-fixture.mjs')));
+  const row=experiment({did:false});
+  let id,report;
+  for(const [step,dir] of [oldDir,newDir,oldDir,newDir].entries()){
+    const {workspaceClient}=await import(pathToFileURL(join(dir,'adapters/workspace/client.mjs')));
+    const host=await open(dir,path);
+    try{
+      const sdk=workspaceClient({fetcher:host.request});
+      const write=revision=>host.api('/api/workspace',{revision,changes:[{c:'demands',k:'1',v:row}]});
+      if(step===0){
+        await write(0);
+        report=await sdk.analyzeExperiment({projectId:1,selection:{excluded:['2025-01-06']}});
+      }else if(step===1){
+        const saved=await sdk.saveAnalysisDraft({report,draft:'个人判断',eventId:'first-draft'});
+        id=saved.id;
+      }else{
+        const opened=await sdk.resumeThread({id});
+        assert.equal(opened.turns[0].evidence.markdown,report.markdown);
+        assert.deepEqual(opened.turns[0].evidence.analysis,report.analysis);
+        if(step===2){
+          assert.equal(opened.thread.work.draft,'个人判断');
+          await sdk.updateThread({id,revision:opened.thread.revision,work:{draft:'更新判断'}});
+          row.sidDaily.at(-1).spend+=9;
+          await write((await host.api('/api/workspace')).revision);
+        }else{
+          assert.equal(opened.thread.work.draft,'更新判断');
+          assert.equal(opened.live.draftCheck.state,'changed');
+          assert.match(opened.live.draftCheck.markdown,/\+75\.00%/);
+        }
+      }
+    }finally{host.close();}
+  }
+  console.log('PASS previous review, private weekly draft, rollback edit and correction on re-upgrade');
+}
 try{
   mkdirSync(oldDir);mkdirSync(newDir);
   execFileSync('git',['merge-base','--is-ancestor',baseline,'HEAD'],{cwd:root});
@@ -241,6 +280,7 @@ try{
   execFileSync('tar',['-xf',oldTar,'-C',oldDir]);
   execFileSync(process.execPath,['scripts/package.mjs'],{cwd:root});
   execFileSync('tar',['-xzf',join(root,'outputs/flowdesk.tar.gz'),'-C',newDir]);
+  if(baseline.startsWith('1604d14214d7'))await checkAnalysisDraftUpgrade();
   if(baseline.startsWith('fad5ed80c58c'))await checkThreadUpgrade();
   if(baseline.startsWith('f6a57ac'))await checkAnalysisUpgrade();
   if(baseline.startsWith('4f719b214908'))await checkPrdUpgrade(false);

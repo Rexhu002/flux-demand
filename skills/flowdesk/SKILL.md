@@ -15,7 +15,7 @@ description: 在已授权的自托管流策上读取项目、分段、复核进�
 2. `context 1001` 读取项目和当前分段。编号始终为字符串。仅在本次任务需要、执行环境和模型都获准时追加 `--memory`、`--materials` 或 `--sids`。资料目录与链接不代表已读正文。手记按来源、时间和版本引用。
 3. `review 1001` 读取已存数据的覆盖和风险。保留普通实验与 DID 各自的窗口、分段和排除日。缺实际入组证据不能用展现、点击或消耗推断随机分流。可复核不代表允许放量。
 4. `questions 1001` 按问题获取进度和回执索引。`history 1001 1 <当前回执>` 只查该问题，省略回执可查授权历史。`evidence 1001 <回执>` 按需读取一条证据。结果须与目标问题、分段和分析范围匹配。`latestValidResult` 仅指本次或同口径的可用数值，`otherScopeResult` 仅供回看。当前待产出时不得用旧值填充，`historical` 不能用于当前结论。
-5. `context 1001 --memory` 只含最近 5 条。若已有复核结果的 `checks[].decision`、`checks[].note` 或用户提供的手记链接，优先按编号和版本核对。在 `project.memory.read` 和 `project.memory.lookup` 均获准时调用 `note 1001 <手记编号> <版本>`。只读本段或项目级当前开放的共享手记。找不到原版时说明缺口，不猜编号或版本，不用最近一条代替。
+5. `context 1001 --memory` 只含最近 5 条。只知道项目编号、需要找回决定且有 `project.decisions.read` 时调用 [`decisions 1001`](../../scripts/项目分析接入.md#从项目编号找决定)。按 `next` 和首屏 `revision` 续查，遇 409 从头重查。按 `questionKey` 分开各问题，列明段号、手记编号与版本。只把 `recorded` 作为人的记录，`needs_review` 只说明缺口。没有权限、页未读完或旧服务不支持时明确未核对范围。若已有复核结果的 `checks[].decision`、`checks[].note` 或用户提供的手记链接，优先按编号和版本核对。在 `project.memory.read` 和 `project.memory.lookup` 均获准时调用 `note 1001 <手记编号> <版本>`。只读本段或项目级当前开放的共享手记。找不到原版时说明缺口，不猜编号或版本，不用最近一条代替。
 6. 若手记带 `analysisReceipt`，用 `evidence 1001 <原回执>` 查当时分析，再用 `questions 1001` 查当前进度。原回执不可用时说明缺口。若 `currentAttempt` 为 false 或未返回，不能据此宣称它是最新回传。分析只说明当时参考过什么，不代替当事人表述的原因。记录决定、正式跟进与发布周报仍由人确认。
 7. 要核对一条关联决定后续有什么变化，在上述单条手记、复核、分析与项目授权齐备时调用 `changes 1001 <决定手记编号> <版本>`。列明 `original` 和 `latest` 的日期、覆盖与变化。`extended` 只支持核查和覆盖对比。`not_comparable` 说明差异，`waiting` 或 `incomplete` 保留缺口。`changed` 仍要看 `gaps`，组间高低反转不能推导显著性、原因已消失或同意放量。个人提醒只能由用户本人处理。
 8. 追溯前期时，获 `project.lineage.read` 后用 `lineage 1001`。仅能看到明确授权的项目链，空列表不证明没有反例。若另有手记和文档目录授权，用 `citations 1001` 复核当前项目引用的上期版本。区分已确认、待核对、不可用、已变化和已撤回，保留限制，不复述旧决定作为本期结论。
@@ -43,6 +43,7 @@ description: 在已授权的自托管流策上读取项目、分段、复核进�
 - 用户问「今天哪些实验按约定该复核」时，在已获得 `project.review.materials` 的独立应用下运行 `review-brief --all`。若提示 `USE_PAGES`，改用 `review-brief`，跟随 `next` 用 `review-brief <页码> <目录 revision>` 直到读完。未读完只概括当前页。单个项目可能同时可复核、等数据和待人工核对。优先说明 `leadAttention`、分流风险和未满足的条件。按项目去重。不要把当前共享约定当成个人未读或推送指令。
 - 对一项继续追问时，用 `materials <demandId> <该项 revision>` 回查，不要用目录版本代替项目版本。遇到 409 丢弃过期结果，从首页重新读取。只获 `project.attention.read` 时继续用 `digest` 查看分析回执问题，不声称已核对共享约定。
 - 需要按当前共享约定整理复核事实时，先确认独立应用已获 `project.review.materials`，再用 `materials 1001`。仅 `ready` 可读 `draft`，限 `basis` 中的约定。保留所有比较、分流风险、证据缺口及未决条件。引用前用 `materials 1001 <revision>` 复查，409 时丢弃旧稿重新核对，撤权后停止。禁止当作个人提醒、发布指令或投放决定。见[接入说明](../../scripts/项目感知与复核.md#读取当前共享复核材料)。
+- `compare-leads 1001` 在同一实验段检查两份普通实验逐日回执。多选时按问题和回执固定左右顺序。`--exclude 2025-01-06` 只变更探索范围。保留原差异、两路来源、水位和局限。未就绪、口径冲突、订正或撤权时重新核对，不用历史值填空。相同数字不能证明上游独立。详见[接口与示例](../../adapters/project/lead-review.md#同一问题的两路回执)。
 - `review 1001 --leads` 需要复核和分析读取权限。只有 `leadEvidence` 的逐日同口径证据通过时才引用成本对照，缺口或分母为零不补值。普通实验和 DID 分开。
 - `reference-checks 1003` 核对跨期引用时优先处理已撤回、待核对和已改写的源记录。核对具体版本。区分显式引用和仅作背景的反例，说明深度、授权和截断限制。
 

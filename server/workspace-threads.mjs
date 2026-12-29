@@ -1,7 +1,12 @@
+import {leadReportScope,validLeadPair} from '../adapters/workspace/client.mjs';
+import {readDraftLeadPair} from './agent.mjs';
 import {sharedProjects} from './project-history.mjs';
 import {agentDigest} from './project-revisions.mjs';
 import {completeWorkspaceTurn} from './assistant-ai.mjs';
 import {saveWorkspaceWork,resumeWorkspace,workspacePreview,sameWorkspaceProject} from './workspace-context.mjs';
+import {workspaceSelection} from './workspace-analysis.mjs';
+import {workspaceReport,reportGuard} from './workspace-report.mjs';
+import {analysisScopeKey} from './workspace-quote.mjs';
 
 export async function workspaceThreads(request,db,scope){
   const url=new URL(request.url);
@@ -70,11 +75,19 @@ function threads(db,scope){
 function present({lease,links,...row}){
   return {...row,pinned:!!row.pinned,archived:!!row.archived};
 }
-async function history(db,scope,id,before,limit){
+async function history(db,scope,id,before,limit,pins){
   const {results}=await db.prepare(`SELECT revision,created_at createdAt,question,answer,model,evidence FROM workspace_turns
     WHERE company=? AND principal=? AND thread=? AND revision<? ORDER BY revision DESC LIMIT ?`)
     .bind(scope.company,scope.principal,id,before,limit).all();
-  return results.map(r=>({...r,evidence:JSON.parse(r.evidence)}));
+  return results.map(r=>{
+    const evidence=JSON.parse(r.evidence);
+    // Pinned references are private storage metadata, never model input.
+    if(evidence?.kind==='analysisDraft'&&evidence.leadReceipts){
+      if(pins&&r.revision===1)pins.receipts=evidence.leadReceipts;
+      delete evidence.leadReceipts;
+    }
+    return {...r,evidence};
+  });
 }
 // Only return an exact, single-project model turn to the internal PRD planner.
 // Thread visibility also covers projects and documents removed from work later.
@@ -102,16 +115,27 @@ function page(q,name,fallback,max){
 async function readThreads(db,scope,params){
   const {get,run,guard,visible}=threads(db,scope);
   const id=params.get('id'),limit=page(params,'limit',20,50);
-  const keys=id?['id','before']:['offset','q','archived','projectId','unavailable'];
+  const drafts=params.get('view')==='analysisDrafts';
+  const keys=id?['id','before']:drafts?['view','projectId','offset']:['offset','q','archived','projectId','unavailable'];
   if([...params.keys()].some(k=>!['company','limit',...keys].includes(k)))invalid();
   if(id){
     if(!key(id))invalid();
     const thread=await get(id);
     const before=page(params,'before',Number.MAX_SAFE_INTEGER,Number.MAX_SAFE_INTEGER);
-    const messages=await history(db,scope,id,before,limit+1);
-    const live=await resumeWorkspace(db,scope,thread.work);
-    if((await get(id)).revision!==thread.revision)conflict();
+    const pins={};
+    const messages=await history(db,scope,id,before,limit+1,pins);
     const turns=messages.slice(0,limit).reverse();
+    const first=turns[0];
+    const draft=first?.revision===1&&first.evidence?.kind==='analysisDraft'?first.evidence:null;
+    const live=await resumeWorkspace(db,scope,thread.work,draft);
+    if(draft&&pins.receipts){
+      const pair=await draftLeadPair(db,scope,draft,pins.receipts);
+      live.leadCheck=pair?{state:'current',comparison:pair.comparison}:
+        {state:'needs_review',message:'原两路线索依据已更新或不可用，请重新核对。原稿和手写补充已保留。'};
+      if(!pair&&live.draftCheck.state==='current')
+        live.draftCheck={state:'unavailable',message:'实验数据与原稿一致，两路线索仍需复核。'};
+    }
+    if((await get(id)).revision!==thread.revision)conflict();
     return reply({thread:present(thread),live,turns,before:messages.length>limit?turns[0].revision:null});
   }
   const offset=params.get('offset')==='0'?0:page(params,'offset',0,1000000);
@@ -126,7 +150,15 @@ async function readThreads(db,scope,params){
     return reply({items:items.slice(0,limit),nextOffset:items.length>limit?offset+limit:null});
   }
   const filters=['t.archived=?',visible],args=[Number(archived)];
-  if(project){
+  if(drafts){
+    if(!project)invalid();
+    // Titles and the thread's current work can change. The first turn is
+    // immutable and belongs to exactly one project.
+    filters.push(`EXISTS(SELECT 1 FROM workspace_turns m WHERE m.company=t.company
+      AND m.principal=t.principal AND m.thread=t.id AND m.revision=1
+      AND m.evidence->>'$.kind'='analysisDraft' AND m.evidence->>'$.projectId'=?)`);
+    args.push(project);
+  }else if(project){
     filters.push("EXISTS(SELECT 1 FROM json_each(t.links) l WHERE l.value->>'$.id'=?)");
     args.push(project);
   }
@@ -153,18 +185,90 @@ async function newThread(db,scope,{work={},title},id=crypto.randomUUID()){
 
 // The optional lease reserves the first answer in the very same insert.
 // A duplicate submission must never write to an existing conversation.
-function insertThread(db,scope,thread,lease=null){
+function insertThread(db,scope,thread,lease=null,guard={sql:'',args:[]}){
   const {owner,allowed}=threads(db,scope);
   const {cte,keys}=sharedProjects(scope.company,scope.actor);
   const {id,title,work,links}=thread,now=new Date().toISOString(),refs=JSON.stringify(links);
   return db.prepare(`${cte} INSERT INTO workspace_threads(company,principal,id,title,created_at,updated_at,work,links,lease,lease_until)
-    SELECT ?,?,?,?,?,?,?,?,?,${lease?stamp+'+90000':'NULL'} WHERE ${scope.access.sql} AND ${allowed('?')}
+    SELECT ?,?,?,?,?,?,?,?,?,${lease?stamp+'+90000':'NULL'} WHERE ${scope.access.sql} AND ${allowed('?')}${guard.sql}
     ON CONFLICT(company,principal,id) DO NOTHING`)
-    .bind(...keys,...owner,id,title,now,now,JSON.stringify(work),refs,lease,...scope.access.args,refs);
+    .bind(...keys,...owner,id,title,now,now,JSON.stringify(work),refs,lease,...scope.access.args,refs,...guard.args);
+}
+
+async function draftLeadPair(db,scope,report,receipts){
+  if(!validLeadPair(receipts))return null;
+  try{
+    const range=leadReportScope({...report,company:scope.company},scope.company,report.projectId);
+    const pair=await readDraftLeadPair(db,scope,report.projectId,receipts,range.params);
+    if(pair)range.check(pair.comparison);
+    return pair;
+  }catch(error){
+    if(error.agentStatus||error.code==='scope_mismatch')return null;
+    throw error;
+  }
+}
+
+// An explicit private save. The client supplies only the reviewed identifiers,
+// selection and optional personal prose. Rebuild all facts on the server.
+async function saveAnalysisDraft(db,scope,input){
+  const {projectId,projectVersion,selection,dataVersion,asOf,eventId,draft,leadReceipts}=input;
+  if(leadReceipts!==undefined&&!validLeadPair(leadReceipts))invalid();
+  if(!fields(input,['op','projectId','projectVersion','selection','dataVersion','asOf','eventId','draft','leadReceipts'])||
+    !positive(projectId)||!key(eventId)||!selection||selection.projectId!==projectId||
+    !(positive(projectVersion)||typeof projectVersion==='string'&&/^[^\r\n]{1,80}$/.test(projectVersion))||
+    typeof dataVersion!=='string'||!/^[a-f0-9]{64}$/.test(dataVersion)||
+    typeof asOf!=='string'||!/^\d{4}-\d\d-\d\d$/.test(asOf))invalid();
+  const {get,owner}=threads(db,scope),stable=globalThis.ProjectDocs.stable;
+  const id='draft-'+await agentDigest([...owner,eventId]);
+  const fingerprint=await agentDigest(stable(input));
+  const receipt=async replayed=>{
+    const [prior]=(await db.prepare(`SELECT fingerprint FROM workspace_turns
+      WHERE company=? AND principal=? AND thread=? AND revision=1`).bind(...owner,id).all()).results;
+    if(!prior)return null;
+    const thread=await get(id);
+    if(prior.fingerprint!==fingerprint)conflict();
+    return reply({id,revision:thread.revision,replayed},replayed?200:201);
+  };
+  const prior=await receipt(true);
+  if(prior)return prior;
+  const thread=await newThread(db,scope,{work:{projectIds:[projectId],draft}},id);
+  const project=thread.work.projects[0];
+  if(project.version!==projectVersion)conflict();
+  const normalized=workspaceSelection(selection,project);
+  if(stable(normalized)!==stable(selection)||!selection.source||selection.groups.length&&!selection.armVersion)invalid();
+  const {report,armVersion,stamp}=await workspaceReport(db,scope,project,normalized,true);
+  if(report.analysis.dataVersion!==dataVersion||report.analysis.asOf!==asOf)conflict();
+  const method=normalized.method==='did'?'DID':'普通实验';
+  const range=report.analysis.state==='exploratory'?'探索':'默认';
+  thread.title=['实验周报',project.title.slice(0,64),'第 '+normalized.segment+' 段',method,range,asOf].join(' · ');
+  thread.work.selection=normalized;
+  const evidence={kind:'analysisDraft',oneTurn:true,scopeVersion:await analysisScopeKey(report,armVersion),...report};
+  const guard=reportGuard(scope.company,projectId,stamp);
+  guard.sql+=" AND date('now','+8 hours')=?";
+  guard.args.push(asOf);
+  if(leadReceipts){
+    const pair=await draftLeadPair(db,scope,report,leadReceipts);
+    if(!pair)conflict();
+    evidence.leadReceipts=leadReceipts;
+    guard.sql+=pair.guard.sql;
+    guard.args.push(...pair.guard.args);
+  }
+  // Revision 1 is reserved in this id namespace. The batch cannot append to a
+  // retry, leave an empty thread or overwrite an edited personal note.
+  const [created]=await db.batch([
+    insertThread(db,scope,thread,null,guard),
+    db.prepare(`INSERT INTO workspace_turns(company,principal,thread,revision,event_id,fingerprint,created_at,question,evidence)
+      SELECT company,principal,id,1,?,?,created_at,'实验周报 · 保存时的依据',? FROM workspace_threads
+      WHERE company=? AND principal=? AND id=? AND revision=1 AND detached=0
+      ON CONFLICT(company,principal,thread,revision) DO NOTHING`)
+      .bind(eventId,fingerprint,JSON.stringify(evidence),...owner,id)
+  ]);
+  return await receipt(!created.meta.changes)||conflict();
 }
 
 async function writeThread(db,scope,input){
   const {op,id,revision,opening}=input||{};
+  if(op==='saveAnalysisDraft')return saveAnalysisDraft(db,scope,input);
   const first=opening!==undefined;
   if(!Object.hasOwn(allowedOps,op))invalid();
   if(first&&(!['preview','ask'].includes(op)||!fields(opening,allowedOps.create)||input.includeHistory))invalid();

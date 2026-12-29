@@ -1,6 +1,6 @@
 import {agentDigest} from './project-revisions.mjs';
 import '../dist/agent-actions.js';
-import {agentSourceGuard,analysisSourceSet} from './analysis-questions.mjs';
+import {agentSourceGuard,analysisSourceSet,analysisCaptureGuard} from './analysis-questions.mjs';
 import {materialGrants} from './project-materials.mjs';
 import {registerReviewCheck} from './review-checks.mjs';
 import '../dist/segment-model.js';
@@ -28,7 +28,7 @@ async function agentRegistry(env){
   const inputs=JSON.parse(env.FLOWDESK_AGENT_CONNECTORS||'[]');
   const keys=new Set(),tokens=new Set(),registry=[];
   if(!Array.isArray(inputs)||inputs.length>100)throw Error();
-  for(const {id,company,label,token,demandIds,actions:required=['schedule.update'],optionalActions=[],reviewMaterials=false} of inputs){
+  for(const {id,company,label,token,demandIds,actions:required=['schedule.update'],optionalActions=[],reviewMaterials=false,decisionIndex=false} of inputs){
     // V2.2 rejects the entire registry on an unknown required action. This one
     // opt-in extension is only for a separate context reader. Include it in
     // the *effective* grant so upgrading cannot activate a preexisting token.
@@ -51,6 +51,13 @@ async function agentRegistry(env){
       const allowed=[...needed,'project.analysis.read','project.memory.lookup'];
       if(!needed.every(k=>actions.includes(k))||actions.some(k=>!allowed.includes(k)))throw Error();
       actions.push('project.review.materials');
+    }
+    // An exact lookup never grants discovery. The opt-in participates in
+    // the fingerprint and is ignored by deployments predating this reader.
+    if(typeof decisionIndex!=='boolean')throw Error();
+    if(decisionIndex){
+      if(!['project.memory.read','project.memory.lookup'].every(k=>actions.includes(k)))throw Error();
+      actions.push('project.decisions.read');
     }
     const digest=await agentDigest(token);
     const scope=[key,digest,[...demandIds].sort()];
@@ -119,6 +126,26 @@ export function agentReadable(ctx,id){
 }
 const agentProjects=agentProjectChannel({agentFail,agentMissing,agentConflict,agentReply,agentSourceGuard,
   readable:agentReadable,agentDigest,agentId});
+// Reuse the authorized reader and fence both receipts at the instant of
+// saving. A receipt identifies evidence. It never grants access to it.
+export async function readDraftLeadPair(db,{company,actor,env},id,receipts,range){
+  let apps;
+  try{apps=await agentSources(db,env,company);}catch{return null;}
+  const ctx={db,company,actor,env,apps};
+  const params=new URLSearchParams({view:'lead-comparison',demandId:String(id),receipts:receipts.join(','),...range});
+  const response=await agentProjects.handle(ctx,'analysis-results',undefined,params);
+  const comparison=await response.json();
+  if(!comparison.original||comparison.sources.length!==2||
+    comparison.sources.some((s,i)=>s.receipt!==receipts[i]))return null;
+  const guard=agentReadable(ctx,String(id));
+  for(const receipt of receipts){
+    const pin=analysisCaptureGuard(ctx.apps,company,id,comparison.segment,receipt);
+    guard.sql+=pin.sql;
+    guard.args.push(...pin.args);
+  }
+  return {comparison,guard:{sql:' AND EXISTS(SELECT 1 '+guard.sql+')',args:guard.args}};
+}
+
 const agentMemory=agentMemoryChannel({agentOnly,agentFail,agentMissing,agentConflict,agentReply,readable:agentReadable,
   agentSourceGuard,agentEvidence,agentDigest,agentRef,agentId,agentNow});
 function agentScope(company){

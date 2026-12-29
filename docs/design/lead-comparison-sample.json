@@ -1,0 +1,195 @@
+{
+  "state": "different",
+  "message": "3 处逐日差异，请先核对 2025-01-05。两路有效 CPA 变化方向相反。",
+  "lineage": {
+    "relation": "unknown",
+    "independence": "unknown",
+    "message": "不同应用和来源标识不能证明上游独立。"
+  },
+  "original": {
+    "state": "different",
+    "message": "3 处逐日差异，请先核对 2025-01-05。两路有效 CPA 变化方向相反。",
+    "startDate": "2025-01-05",
+    "endDate": "2025-01-07",
+    "excludedDates": [],
+    "pairedDays": 3,
+    "left": {
+      "arm-1": {
+        "spend": 4200,
+        "deep": 120,
+        "valid": 84,
+        "validCpa": 50
+      },
+      "arm-2": {
+        "spend": 4536,
+        "deep": 144,
+        "valid": 96,
+        "validCpa": 47.25
+      }
+    },
+    "right": {
+      "arm-1": {
+        "spend": 4200,
+        "deep": 120,
+        "valid": 84,
+        "validCpa": 50
+      },
+      "arm-2": {
+        "spend": 4536,
+        "deep": 144,
+        "valid": 72,
+        "validCpa": 63
+      }
+    },
+    "pairs": [
+      {
+        "control": "arm-1",
+        "treatment": "arm-2",
+        "leftPct": -5.5,
+        "rightPct": 26,
+        "opposite": true
+      }
+    ],
+    "changes": [
+      {
+        "date": "2025-01-05",
+        "armId": "arm-2",
+        "field": "valid",
+        "left": 32,
+        "right": 24,
+        "delta": -8
+      },
+      {
+        "date": "2025-01-06",
+        "armId": "arm-2",
+        "field": "valid",
+        "left": 32,
+        "right": 24,
+        "delta": -8
+      },
+      {
+        "date": "2025-01-07",
+        "armId": "arm-2",
+        "field": "valid",
+        "left": 32,
+        "right": 24,
+        "delta": -8
+      }
+    ]
+  },
+  "exploration": {
+    "state": "different",
+    "message": "2 处逐日差异，请先核对 2025-01-05。两路有效 CPA 变化方向相反。",
+    "startDate": "2025-01-05",
+    "endDate": "2025-01-07",
+    "excludedDates": [
+      "2025-01-06"
+    ],
+    "pairedDays": 2,
+    "left": {
+      "arm-1": {
+        "spend": 2800,
+        "deep": 80,
+        "valid": 56,
+        "validCpa": 50
+      },
+      "arm-2": {
+        "spend": 3024,
+        "deep": 96,
+        "valid": 64,
+        "validCpa": 47.25
+      }
+    },
+    "right": {
+      "arm-1": {
+        "spend": 2800,
+        "deep": 80,
+        "valid": 56,
+        "validCpa": 50
+      },
+      "arm-2": {
+        "spend": 3024,
+        "deep": 96,
+        "valid": 48,
+        "validCpa": 63
+      }
+    },
+    "pairs": [
+      {
+        "control": "arm-1",
+        "treatment": "arm-2",
+        "leftPct": -5.5,
+        "rightPct": 26,
+        "opposite": true
+      }
+    ],
+    "changes": [
+      {
+        "date": "2025-01-05",
+        "armId": "arm-2",
+        "field": "valid",
+        "left": 32,
+        "right": 24,
+        "delta": -8
+      },
+      {
+        "date": "2025-01-07",
+        "armId": "arm-2",
+        "field": "valid",
+        "left": 32,
+        "right": 24,
+        "delta": -8
+      }
+    ]
+  },
+  "limitations": [
+    "仅核对这两份已存回执，线索定义、归因规则与实际入组仍需核实。",
+    "探索范围只用于敏感性分析，原范围差异和正式复核保持不变。"
+  ],
+  "afterCorrection": {
+    "state": "matched",
+    "message": "逐日基础量一致。",
+    "startDate": "2025-01-05",
+    "endDate": "2025-01-07",
+    "excludedDates": [],
+    "pairedDays": 3,
+    "left": {
+      "arm-1": {
+        "spend": 4200,
+        "deep": 120,
+        "valid": 84,
+        "validCpa": 50
+      },
+      "arm-2": {
+        "spend": 4536,
+        "deep": 144,
+        "valid": 72,
+        "validCpa": 63
+      }
+    },
+    "right": {
+      "arm-1": {
+        "spend": 4200,
+        "deep": 120,
+        "valid": 84,
+        "validCpa": 50
+      },
+      "arm-2": {
+        "spend": 4536,
+        "deep": 144,
+        "valid": 72,
+        "validCpa": 63
+      }
+    },
+    "pairs": [
+      {
+        "control": "arm-1",
+        "treatment": "arm-2",
+        "leftPct": 26,
+        "rightPct": 26,
+        "opposite": false
+      }
+    ],
+    "changes": []
+  }
+}

@@ -16,6 +16,12 @@ import {reviewMetric} from './experiment-review.mjs';
 import {reviewSourceKey} from './experiment-sources.mjs';
 import {visibilityPrincipal} from './visibility.mjs';
 
+// A note can belong to a segment before the experiment is queryable.
+export const memorySegmentSQL=`CASE WHEN json_extract(d.payload,'$.sidStart') OR length(json_extract(d.payload,'$.sid'))>0
+      OR length(json_extract(d.payload,'$.experimentId'))>0 OR json_array_length(d.payload,'$.experimentArms')>0
+      OR json_array_length(d.payload,'$.segmentHistory')>0
+    THEN 1+COALESCE(json_array_length(d.payload,'$.segmentHistory'),0) END`;
+
 // Read only the experiment configuration needed to bind an explicit watch.
 // All field names are constants. No user-provided SQL paths or copied results.
 export function memoryWatchProjection(command,company){
@@ -519,10 +525,7 @@ export async function projectMemoryApi(request,db,company,actor,author,sources){
   }
   const [target]=await query(`SELECT d.record_version AS version,COALESCE(a.is_private,0) personal,
     COALESCE(json_extract(d.payload,'$.archived'),0) archived,
-    CASE WHEN json_extract(d.payload,'$.sidStart') OR length(json_extract(d.payload,'$.sid'))>0
-      OR length(json_extract(d.payload,'$.experimentId'))>0 OR json_array_length(d.payload,'$.experimentArms')>0
-      OR json_array_length(d.payload,'$.segmentHistory')>0
-    THEN 1+COALESCE(json_array_length(d.payload,'$.segmentHistory'),0) END segment
+    ${memorySegmentSQL} segment
     ${post?",COALESCE(json_array_length(d.payload,'$.logs'),0) AS legacy":''}
     ${memoryWatchProjection(command,company)}
     ${command?.doc||extracts?",json_extract(d.payload,'$.projectDocs') AS docs":''}

@@ -34,13 +34,26 @@ async function collect(did){
     };
     const analyze=async conditions=>report(await client.analyzeExperiment({projectId,selection:conditions}));
     const current=await check('current');
+    const initial=await client.analyzeExperiment({projectId,selection});
+    const input={report:initial,eventId:crypto.randomUUID(),draft:'等线索质量核对后再决定。'};
+    const receipt=await client.saveAnalysisDraft(input);
+    const reopen=async state=>{
+      const {thread,live,turns}=await client.resumeThread({id:receipt.id,before:2,limit:1});
+      assert.equal(thread.work.draft,input.draft);
+      assert.equal(turns[0].evidence.markdown,initial.markdown);
+      assert.equal(live.draftCheck.state,state);
+      return live.draftCheck;
+    };
+    const saved=await reopen('current');
     if(did){
       const dual=await analyze(selection);
       await h.save({...row,sidDaily:row.sidDaily.filter(r=>r.date!==day(2))});
       const waiting=await check('waiting');
       assert.ok(waiting.gaps.includes('BASELINE_GAP'));
+      const gap=await reopen('waiting');
       await h.save({...row,state:'暂停'});
-      return {dual,waiting:status(waiting),manual:status(await check('manual'))};
+      const paused=await reopen('unavailable');
+      return {dual,gap,paused,waiting:status(waiting),manual:status(await check('manual'))};
     }
     const preview=async change=>{
       const {preview:p}=await client.previewPrd({projectId,change:{id:doc.id,version:2,...change}});
@@ -67,7 +80,13 @@ async function collect(did){
     assert.deepEqual([ordinary.analysis.coverage.pairedDays,exploratory.analysis.selectedCoverage.pairedDays,
       restored.analysis.coverage.pairedDays],[3,2,3]);
     assert.deepEqual(restored,ordinary);
-    return {current:status(current),changed:status(changed),comparison:pick(comparison,['segment','ranges']),
+    const corrected=await reopen('changed');
+    const replay=await client.saveAnalysisDraft(input);
+    assert.ok(replay.replayed&&replay.id===receipt.id);
+    await h.save({...row,analysisMetric:'click'});
+    const scope=await reopen('scope_changed');
+    const draft={receipt:pick(receipt,['revision','replayed']),original:initial.markdown,saved,corrected,scope};
+    return {draft,current:status(current),changed:status(changed),comparison:pick(comparison,['segment','ranges']),
       replace,restore,refresh,ordinary,exploratory};
   }finally{for(const close of cleanup)close();}
 }
@@ -77,7 +96,8 @@ const sample={
   checkPrdAnalyses:{current:a.current,changed:a.changed,waiting:b.waiting,manual:b.manual},
   reviewPrdAnalysis:{comparison:a.comparison},
   previewPrd:{replace:a.replace,restore:a.restore,refresh:a.refresh},
-  analyzeExperiment:{ordinary:a.ordinary,exploratory:a.exploratory,did:b.dual}
+  analyzeExperiment:{ordinary:a.ordinary,exploratory:a.exploratory,did:b.dual},
+  saveAnalysisDraft:{...a.draft,gap:b.gap,paused:b.paused}
 };
 // Retain the original types but never publish volatile version stamps.
 const json=JSON.stringify(sample,null,2).replace(/核对日 \d{4}-\d\d-\d\d/g,'核对日 <日期>')

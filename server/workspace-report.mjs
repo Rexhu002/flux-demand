@@ -1,5 +1,6 @@
 import {analyzeWorkspaceSelection,workspaceAnalysis} from './workspace-analysis.mjs';
 import {reviewComparisonLines} from './review-draft.mjs';
+import {reviewFence} from './experiment-review.mjs';
 
 const labels={cost:'消耗',imp:'曝光',click:'点击数',deep:'转化数',ctr:'CTR',cvr:'CVR',cpa:'CPA'};
 const gaps={NO_WINDOW:'暂无完整日',NO_RESULT:'暂无当前结果',STALE_SCOPE:'分段或日期已变化',
@@ -34,6 +35,18 @@ function scopeLines(analysis,placements,excluded){
   return lines;
 }
 
+// Only render projections supplied by the server's guarded review read.
+export function formatWorkspaceReport(project,selection,analysis){
+  const places=project.placementCount>project.placements.length?[]:project.placements;
+  const lines=['## 实验分析 · 第 '+selection.segment+' 段','核对日 '+analysis.asOf+' · 项目版本 '+project.version,
+    '### 默认范围',...scopeLines(analysis.defaultAnalysis||analysis,places,[])];
+  if(analysis.defaultAnalysis){
+    lines.push('### 探索性筛选',...scopeLines(analysis,selection.placements.length?selection.placements:places,selection.excluded));
+  }
+  lines.push('数据版本 `'+analysis.dataVersion+'`');
+  return {projectId:project.id,projectVersion:project.version,selection,analysis,markdown:lines.join('\n')};
+}
+
 // Derive both the preview and its saved Markdown from a single checked read.
 // A measurement fingerprint is deliberately separate from the internal DB fence.
 export async function workspaceReport(db,scope,project,conditions={},saved=false){
@@ -46,12 +59,13 @@ export async function workspaceReport(db,scope,project,conditions={},saved=false
     {selection:conditions,analysis:await workspaceAnalysis(db,scope,conditions,verify)}:
     await analyzeWorkspaceSelection(db,scope,conditions,project,verify);
   if(!stamp)conflict(analysis.message);
-  const places=project.placementCount>project.placements.length?[]:project.placements;
-  const lines=['## 实验分析 · 第 '+selection.segment+' 段','核对日 '+analysis.asOf+' · 项目版本 '+project.version,
-    '### 默认范围',...scopeLines(analysis.defaultAnalysis||analysis,places,[])];
-  if(analysis.defaultAnalysis){
-    lines.push('### 探索性筛选',...scopeLines(analysis,selection.placements.length?selection.placements:places,selection.excluded));
-  }
-  lines.push('数据版本 `'+analysis.dataVersion+'`');
-  return {stamp,armVersion,report:{projectId:project.id,projectVersion:project.version,selection,analysis,markdown:lines.join('\n')}};
+  return {stamp,armVersion,report:formatWorkspaceReport(project,selection,analysis)};
+}
+
+// An adapter may complete between reading a report and saving its reference.
+export function reportGuard(company,id,stamp){
+  const scoped=company!=='default';
+  return {sql:` AND EXISTS(SELECT 1 FROM ${scoped?'company_records':'workspace_records'} d
+    WHERE ${scoped?'d.company_id=? AND ':''}d.collection='demands' AND d.record_id=? AND ${reviewFence(company).stamp}=?)`,
+    args:[...(scoped?[company]:[]),String(id),stamp]};
 }

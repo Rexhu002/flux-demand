@@ -1,3 +1,46 @@
+# #44 项目实验联动与个人周报 · 联合候选
+
+**交接点**　2026-12-29 · `codex/44-workspace-integration-fixes`。根据[本轮认领](https://github.com/Rexhu002/flux-demand/issues/44#issuecomment-8176377937)，由云端 Codex 接续 AGY 的页面做三项修复和联调。原前端分支保持不变，交付待审查的开发版本。
+
+**功能基线**　`1604d14214d7cd9a1105b493bd9cc3f7c7006862`。联合提交 `85338023d7a98d952413efcd6446a0402202e044` 保留 #46、#47、#48、#49 的原始历史。审查此提交之后的差异即可查看本轮修复。合入顺序、回退、范围和复测命令见[联合维护记录](docs/maintenance/workspace-integration.md)。
+
+**补测记录**　首轮候选 `86b09f10de65319857cc6175210b887b14abcb2b` 之后补测两路回执读取中断。复制时遇到临时 503，先隐藏数值，手写补充保留。「核对上游是否订正」重新读取原两条回执，只有权限和范围一致才恢复复制。已撤权时继续隐藏。回归入口与分支不变。
+
+## 本轮如何接手
+
+1. 从候选提交检出，执行 `node tools/handoff.mjs maintenance`。不要再基于 #47 单独处理同一组问题。若要继续调整页面，先在 #44 登记接手文件。
+2. 打开项目「实验与分析」。只改起止日也按服务端的默认或探索状态显示。快速勾选保留用户最新选择，未成功试算前不能拿旧结果生成新引用。已生成的周报和已确认复核保持原范围。
+3. 「我的周报草稿」只列本人在当前项目保存的周报。「核对两路有效线索」按需读取已有回执，核对后可连同两路依据保存。回看先检查权限、分段、口径、数据版本和引用有效性。方案修订另行预览确认。
+4. 联调入口是 `.github/qa/project-explorer.cjs`，也随 `project-bridge.cjs` 运行。模拟数据覆盖提醒、决定回查、反序响应、失败重试、储存和重开、订正、撤权与 PRD 修订。窄屏同时检查指标表内部可见宽度。
+
+## 以下为 AGY 的 #47 原交接
+
+# #44 前端集成 · 对话与表格共享分析范围、PRD 修订对比及停用来源提示
+
+**交接点**　2026-12-28 · 分支 `agy/44-workspace-integration`。仅提交前端开发 PR（Refs #44），未合并或发布。
+
+**功能基线**　`1604d14214d7cd9a1105b493bd9cc3f7c7006862`。从 #45 合入后的 `main`（应用逻辑同 #43 `6c34e2e8fe7f764a0e6e746d46fceea09858147c`）新建唯一前端集成分支，保留 `8b019f5` 与 `bbec9ff` 归档分支不动并择优移植。
+
+## 变化、影响与回退
+
+- **对话、表格与周报共享分析范围（`dist/project-writer.js`、`dist/project-space.js`）**：在项目详情「实验与分析」页签内嵌只读探索与对话联动面板（按 `(公司, 账号, 项目, 分段)` 隔离，切公司/账号经 `resetWorkspace()` 清空，不改动后台复核、其他客户端或模型）。对话排除/恢复指定日期与表格勾选双向实时同步；点击「按当前结果写周报」锁定当前范围、`dataVersion` 与依据并保留「手写补充」，上游数据订正时仅标待核对并在确认更新后完整保留手写文字。
+- **契约对齐的指标卡片与引用刷新（`dist/project-writer.js`）**：按 `docs/design/workspace-contract.md` 修正普通/探索实验读取 `controlValue / treatmentValue`、DID 读取 `reference / effect`（保留真实 0，CPA 另配「成本下降 · 正向 / 成本上升 · 风险」文字，不翻转涨红跌绿）。方案引用核对优先探测 `checkPrdAnalyses`，增加分页中断/上限提示，仅在非空且核对完整全部 `current` 时称「实验引用已是最新」；`changed` 项先调 `reviewPrdAnalysis(item.review)` 按纯文本保留换行渲染 `default / exploratory` 对照，并带 `target.reviewKey` 调 `previewPrd(refresh)`。试算后若 `dataVersion` 变更则阻断直接写入，要求先重新核对。
+- **单行改写、版本对比恢复与停用来源提示（`dist/project-writer.js`、`dist/project-brief.js`、`dist/project-inbox.js`、`dist/project-space.css`）**：方案正文上方内嵌单行改写（支持直接修订与公司模型 `preview → ask`）、版本列表/两版对比/预览恢复；单项目 `view=questions` 在隐藏空面板前显式处理 `sourceState === "disabled"`，清空旧状态并原位显示只读提示与「重新读取」入口（缺字段不推断停用）；`#project-inbox` 非提交态随 `hashchange` 自动关闭；统一 `.vt-quick` 主题链接色并收紧 `.v-priority` / `.v-alert` 首屏高度。
+- **联合验收 4 项边界修复（`dist/project-writer.js`）**：
+  1. 撤权（401/403）后经 `clearRevoked()` 立即清空旧结果表、旧周报草稿、写入栏与快捷按钮并递增请求序号丢弃在途响应，不依赖整页刷新；
+  2. 试算进行中（`analyzing=true`）或试算失败后清空 `lastResult` 并禁用周报/写入按钮，输入「按当前结果写周报」明确等待或拒绝，不沿用旧范围；
+  3. 周报核对绑定 `draftId`、`selectionKey`、`dataVersion` 与单调 `weeklyRecheckSeq`，返回与应用时双重校验，丢弃旧草稿的延迟核对响应；
+  4. 对话指令先匹配「取消排除 / 恢复 / 点回 / 加回 / 还原」再匹配「排除 / 去掉 / 剔除」，确保「取消排除 YYYY-MM-DD」只恢复指定一天。
+- **影响与回退**：未改动 `server/`、`drizzle/`、`adapters/`、`dist/experiment-core.js` 及发布清单。回退可用 `git checkout 1604d14214d7cd9a1105b493bd9cc3f7c7006862 -- dist/project-writer.js dist/project-space.js dist/project-brief.js dist/project-inbox.js dist/project-space.css`。
+
+## 验证与下一步
+
+- Node.js 24.24.0 + 独立临时 SQLite + Google Chrome（Playwright 模拟桌面/窄屏/放大字号）。`node --test tests/*.test.mjs` **1066/1066 通过**，`node tools/workspace-examples.mjs --check`、`tests/frontend-db.mjs`、`tests/gantt-today.cjs`、`scripts/build-worker.mjs`、`git diff --check` 全通过；官方 4 组浏览器走查（`project-day-locate`、`project-single-pick`、`project-today-width`、`project-space`）全通过。
+- #44 专项及联合验收 4 项边界回归全通过：在 `1360×840` 与 `390×844` 两档宽度均验证 403 撤权立即清空旧结果与按钮、恢复试算在途拦截旧 2 天周报、3 天旧核对延迟返回被丢弃不污染 2 天新草稿、「取消排除 YYYY-MM-DD」仅恢复指定一天；`workspace-samples.json` 断言普通 18→27 元 +50%、探索 12→21 元 +75%、DID 推算日均 6 元 / 净变化 0 元 / 0%；`sourceState === "disabled"` 受控拦截验证通过；6 组视口/缩放均 `0px` 横向溢出、0 新增控制台错误。
+- 未验证：真机移动端、读屏、真实公司模型网关。下一步交由云端 Codex 基于最新 PR #47 提交重新组合 #46 + #47 候选复验。
+
+---
+
 # 交互版 · 从刚核对的实验题到日会预览
 
 **交接点**　2026-12-27 · 本地分支 `codex/ux16`。打包与完整回归对应 `76ffe57e27ce4513507237ff2d1590d891ec058f`。本轮仅在本机模拟，未推送或部署。

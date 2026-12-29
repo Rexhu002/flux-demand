@@ -4,10 +4,11 @@ import {validateProjectAnalysis} from './contract.mjs';
 
 const help={
   schemaVersion:1,command:'node adapters/project/cli.mjs',
-  read:['capabilities','projects [page] [--all]','context id [--memory] [--materials] [--sids]',
+  read:['compare-leads id [--question id] [--receipts left,right] [--range start,through] [--exclude day,...]',
+    'capabilities','projects [page] [--all]','context id [--memory] [--materials] [--sids]',
     'lineage id [page]','handover id [page]','impact id thread version [page]','citations id [page]','references id [page]','reference-checks id [page revision]',
     'digest [page]','review-brief [page revision | --all]','review-changes --start','review-daily --start','review-inbox --start','inspect id','review id [--leads]','materials id [revision]',
-    'review-trace id [revision [thread version] [--notes] [--pin traceRevision]]','note id thread version','changes id thread version','questions id [page]','question id receipt [key]','attention id [page revision]','history id [page] [focusReceipt]','evidence id receipt'],
+    'review-trace id [revision [thread version] [--notes] [--pin traceRevision]]','decisions id [page revision]','note id thread version','changes id thread version','questions id [page]','question id receipt [key]','attention id [page revision]','history id [page] [focusReceipt]','evidence id receipt'],
   jsonStdin:['review-changes','review-daily','review-inbox','correction-preview id [page]','validate id','submit id','observe id','propose id'],
   environment:['LOCAL_FLOWDESK_URL','LOCAL_FLOWDESK_COMPANY','LOCAL_FLOWDESK_TOKEN'],
   reviewInboxEnvironment:['LOCAL_FLOWDESK_READER'],
@@ -102,6 +103,10 @@ async function execute([cmd,id,...rest]){
     args(rest.length<=1&&page(rest[0])<=100000);
     return client[cmd](id,page(rest[0]));
   }
+  if(cmd==='decisions'){
+    args(!rest.length||rest.length===2&&/^[a-f0-9]{64}$/.test(rest[1]));
+    return client.decisions(id,{page:page(rest[0]),revision:rest[1]});
+  }
   if(cmd==='inspect'){args(!rest.length);return client.inspect(id);}
   if(cmd==='review-trace'){
     const revision=rest.shift();
@@ -127,6 +132,20 @@ async function execute([cmd,id,...rest]){
   if(cmd==='review'){
     args(!rest.length||rest.length===1&&rest[0]==='--leads');
     return rest.length?client.reviewLeads(id):client.readReview(id);
+  }
+  if(cmd==='compare-leads'){
+    const pick={},seen=new Set(),date=s=>/^\d{4}-\d\d-\d\d$/.test(s);
+    while(rest.length){
+      const option=rest.shift(),value=rest.shift();
+      args(value&&!seen.has(option));seen.add(option);
+      const list=value.split(',');
+      if(option==='--question'){args(/^[\w.:-]{1,100}$/.test(value));pick.question=value;}
+      else if(option==='--receipts'){args(list.length===2&&list.every(receipt)&&list[0]!==list[1]);pick.receipts=list;}
+      else if(option==='--exclude'){args(list.length<=31&&list.every(date)&&new Set(list).size===list.length);pick.excluded=list;}
+      else if(option==='--range'){args(list.length===2&&list.every(date)&&list[0]<=list[1]);[pick.start,pick.through]=list;}
+      else args(false);
+    }
+    return client.compareLeads(id,pick);
   }
   if(cmd==='impact'){
     args([2,3].includes(rest.length)&&/^[\w-]{1,80}$/.test(rest[0])&&project(rest[1])&&page(rest[2])<=100000);

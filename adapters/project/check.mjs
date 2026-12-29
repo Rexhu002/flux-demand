@@ -18,7 +18,7 @@ export async function rehearseProject(visit,{fastReview=false,corrections=false,
     {id:'group',company,label:'项目群机器人',demandIds,token:im,actions:['memory.propose']},
     {id:'reader',company,label:'证据阅读',demandIds,token:reader,actions:['project.context.read','project.analysis.read','project.review.read']},
     {id:'signals',company,label:'事项索引',demandIds,token:signals,actions:['project.context.read'],optionalActions:['project.attention.read']},
-    {id:'evidence-reader',company,label:'项目回查',demandIds,token:evidenceReader,
+    {id:'evidence-reader',company,label:'项目回查',demandIds,token:evidenceReader,decisionIndex:true,
       actions:['project.context.read','project.memory.read','project.analysis.read','project.review.read','project.memory.lookup']},
     {id:'proposer',company,label:'建议草拟',demandIds,token:proposer,actions:['demand.status','schedule.update','experiment.groups']}];
   const candidate=corrections?randomUUID():null;

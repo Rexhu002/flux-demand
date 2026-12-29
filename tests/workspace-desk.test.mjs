@@ -448,3 +448,37 @@ test('sessions and resume preserve project scope, pinned files, draft and note p
   await gone.run('resume',id);
   assert.match(gone.text(),/原版本不可用/);
 });
+
+test('save-draft previews privately, confirms once and resumes both versions without a model or a PRD',async t=>{
+  const h=await historyFixture(t),open=personalDesk(h),row=experiment({did:false});
+  await h.save(row);
+  const {json,md}=await files(t);
+  await writeFile(json,JSON.stringify({excluded:[day(6)]}));
+  await writeFile(md,'手写判断，继续观察');
+  const preview=open();
+  await preview.run('save-draft','1',json,md);
+  assert.match(preview.text(),/实验周报[\s\S]*探索性筛选[\s\S]*手写判断[\s\S]*仅预览/);
+  const cancel=open('NO');
+  await cancel.run('save-draft','1',md,'--confirm');
+  assert.match(cancel.text(),/手写判断[\s\S]*已取消/);
+  await assert.rejects(open().run('save-draft','1','--confirm'),/交互终端/);
+  assert.deepEqual(h.select('SELECT id FROM workspace_threads'),[]);
+  const send=open('SAVE');
+  await send.run('save-draft','1',json,md,'--confirm');
+  assert.equal(send.calls.length,2);
+  assert.equal(send.calls.at(-1).body.op,'saveAnalysisDraft');
+  const [{id}]=h.select('SELECT id FROM workspace_threads');
+  const list=open();
+  await list.run('sessions','1');
+  assert.match(list.text(),new RegExp('实验周报.*resume '+id));
+  assert.doesNotMatch(list.text(),/手写判断/);
+  row.sidDaily.at(-1).spend+=9;
+  await h.save(row);
+  const back=open();
+  await back.run('resume',id);
+  assert.match(back.text(),/手写判断[\s\S]*当时依据[\s\S]*配对 2\/2 天[\s\S]*同一口径有新数据[\s\S]*未改动原稿/);
+  assert.match(back.text(),/\+75\.00%/);
+  assert.equal(back.calls.length,1);
+  assert.equal(back.calls[0].init.method,'GET');
+  assert.equal((await h.api('/api/workspace')).records.demands[0].projectDocs,undefined);
+});

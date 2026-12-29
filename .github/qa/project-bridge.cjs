@@ -151,7 +151,8 @@ async function verify({url,password,client,snapshot,result,owner}){
     await check();
     console.log('PASS three independent questions, scoped references, history, deep links and copy freshness across receipts');
     // More than one page of questions, with a long upstream label. The brief
-    // must make its limit visible and a disabled application must disappear.
+    // must show its limit. Clear retired data in both cases below, retaining
+    // the notice and reload action only for an explicitly disabled source.
     for(let i=0;i<7;i++)await client.analysis(snapshot,{...spend,analysisId:'page-'+i,generatedAt:new Date().toISOString(),
       question:{id:'page-'+i,label:i===6?'<img src=x> '+'测试长标签'.repeat(12):'模拟问题 '+i}});
     await page.setViewportSize({width:320,height:820});
@@ -196,7 +197,36 @@ async function verify({url,password,client,snapshot,result,owner}){
     const connectors=await owner('/api/agent/v1/connectors');
     await owner('/api/agent/v1/connectors',{connector:'local',enabled:false,
       generation:connectors.connectors.find(c=>c.id==='local').generation});
-    await analysis.locator('[data-vb=read]').click();
+    const reload=async button=>{
+      const [response]=await Promise.all([page.waitForResponse(r=>{
+        const u=new URL(r.url()),s=u.searchParams;
+        return u.origin===url&&u.pathname==='/api/agent/v1/analysis-results'&&s.get('view')==='questions'&&
+          s.get('company')==='default'&&s.get('demandId')==='1001';
+      }),button.click()]);
+      assert.equal(response.status(),200);
+      const data=await response.json();
+      assert.equal(data.enabled,false);
+      assert.deepEqual(data.items,[]);
+      return data;
+    };
+    // A confirmed disabled source has a visible, empty panel. The retired
+    // questions and every action using their evidence must be gone.
+    const off=await reload(analysis.locator('[data-vb=read]'));
+    assert.equal(off.sourceState,'disabled');
+    const panel=analysis.locator('[data-vb-disabled]');
+    await panel.getByText(/分析来源已停用/).waitFor();
+    await panel.locator('[data-vb=reload]').waitFor();
+    assert.equal(await analysis.locator(':scope > *').count(),1);
+    assert.equal(await analysis.locator('[data-vb-question],[data-vb]:not([data-vb=reload])').count(),0);
+    assert.doesNotMatch(await analysis.textContent(),/28\.4%|863 元|889 次|点击变化|日均消耗|测试长标签/);
+    await check();
+    // A legacy response with no state does not warrant a disabled notice.
+    await page.route('**/api/agent/v1/analysis-results?*',r=>{
+      const {sourceState,...legacy}=off;
+      return r.fulfill({status:200,json:legacy});
+    },{times:1});
+    const old=await reload(panel.locator('[data-vb=reload]'));
+    assert.equal(old.sourceState,undefined);
     await analysis.waitFor({state:'hidden'});
     assert.equal(await analysis.textContent(),'');
     await page.setViewportSize({width:390,height:844});
@@ -296,4 +326,5 @@ verifyWorker().then(()=>import('../../adapters/project/check.mjs')).then(async m
   await m.rehearseProject(require('./project-brief-drafts.cjs'));
   await m.rehearseProject(require('./project-analysis-notes.cjs'));
   await m.rehearseProject(require('./project-decision-review.cjs'),{fastReview:true});
+  await require('./project-explorer.cjs')();
 }).catch(e=>{console.error(e);process.exitCode=1;});

@@ -12,6 +12,8 @@
 
 [个人终端与 Workspace 接口示例](scripts/workspace-v3.md)支持查找和修改项目内的 PRD、对比筛选前后的实验数据、在本人确认后把结果写入方案。无模型时仍可编辑和看数。终端用法见 `node adapters/workspace/desk.mjs --help`。
 
+[个人实验周报](scripts/workspace-v3.md#保存和核对个人实验周报)可以单独保留当时的实验结果与手写补充。用 `save-draft` 预览并确认，之后按项目找回，对照新数据。当前入口是个人终端和同源 SDK。
+
 ## 开发协作
 
 [Codex 接手](https://github.com/Rexhu002/flux-demand/blob/main/AGENTS.md) · [提交 PR](https://github.com/Rexhu002/flux-demand/blob/main/CONTRIBUTING.md) · [架构与测试](https://github.com/Rexhu002/flux-demand/blob/main/ARCHITECTURE.md) · [业务规则](https://github.com/Rexhu002/flux-demand/blob/main/BUSINESS_RULES.md) · [任务分工](https://github.com/Rexhu002/flux-demand/blob/main/ROADMAP.md) · [更新记录](https://github.com/Rexhu002/flux-demand/blob/main/CHANGELOG.md)

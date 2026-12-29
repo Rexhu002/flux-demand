@@ -544,6 +544,17 @@ test('two producers using the same question and three arms do not share a refere
   assert.deepEqual((await r.questions('1001')).items,[a]);
 });
 
+// The fixture's 23.1% must stay private. ISO seconds such as :23.197Z
+// are not that metric. Ignore only full timestamp values, not free text.
+function disclosureText(record){
+  return JSON.stringify(record,(_,v)=>typeof v==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(v)?'<iso>':v);
+}
+test('a timestamp cannot mimic a private metric, but both text and numeric disclosures remain detectable',()=>{
+  const at='2026-12-29T05:53:23.197Z';
+  assert.doesNotMatch(disclosureText({at}),/23\.1/);
+  for(const value of [23.1,'有效率 23.1%',at+' 23.1%'])assert.match(disclosureText({at,value}),/23\.1/);
+});
+
 const noteReader={...readingApp,id:'linked-reader',token:'m'.repeat(48),
   actions:[...readingApp.actions,'project.memory.read']};
 const journal='/api/project-memory?id=1001';
@@ -560,7 +571,7 @@ test('a single confirmation pins its own attempt, keeps human authorship, and ne
   assert.deepEqual(items.map(n=>[n.kind,n.text]),body.parts.map(p=>[p.kind,p.text]));
   assert.ok(items.every(n=>n.analysisReceipt===first.id&&n.mine&&n.segment===1&&n.capture.id===body.eventId&&!n.origin));
   assert.ok(items[1].watchKey);
-  assert.doesNotMatch(JSON.stringify(items),/example-901|sample-b|lead-quality|23\.1|结果可能|三条未关联|增长/);
+  assert.doesNotMatch(disclosureText(items),/example-901|sample-b|lead-quality|23\.1|结果可能|三条未关联|增长/);
   assert.ok((await read(h.call(journal,body))).replayed);
   assert.equal(h.sql("SELECT count(*) n FROM audit_events WHERE action='project.memory'")[0].n,1);
   assert.equal((await read(h.call('/api/workspace'))).revision,1);
@@ -770,7 +781,7 @@ test('only confirmed project records can be newly linked in a week, without copy
   assert.equal(revision,2);
   const report=records.demands.find(r=>r.id===1001).weeklyNotes;
   assert.deepEqual(report,shared.weeklyNotes);
-  assert.doesNotMatch(JSON.stringify(report),/analysisReceipt|sample-job|example-901|23\.1|可能受|sample-b/);
+  assert.doesNotMatch(disclosureText(report),/analysisReceipt|sample-job|example-901|23\.1|可能受|sample-b/);
   await read(h.call(journal,{eventId:'drop',op:'withdraw',demandVersion:'r2',baseVersion:1,id:first.id}));
   // Published editions survive correction or withdrawal, including ordinary edits.
   await h.write(2,change({...shared,title:'名称更新'}));
@@ -1268,4 +1279,186 @@ test('the V2.2-compatible declaration requires a new consent and shares the exac
   }
   replace({...basic,optionalActions:[]});
   assert.equal((await registration()).enabled,true);
+});
+
+const directoryReader={...lookup,id:'decisions-reader',token:'d'.repeat(48),decisionIndex:true};
+const directoryPath='projects/1001/decisions';
+const addNote=(kind,eventId,text)=>({op:'add',demandVersion:'r1',eventId,kind,text});
+
+test('a fresh agent discovers two different decisions after 100 updates without knowing their IDs',async t=>{
+  const h=await host(t,[lookup,directoryReader]),ctx=await h.client.context('1001');
+  for(const [id,label,text] of [['growth','消耗','维持原流量'],['quality','线索','暂缓扩量']]){
+    const receipt=await h.client.analysis(ctx,ready(ctx,'receipt-'+id,question(id,label)));
+    await read(h.call(journal,{...captureFrom(receipt,'decision-'+id),parts:[{kind:'decision',text}]}));
+  }
+  for(let i=0;i<100;i++)await read(h.call(journal,addNote('progress','update-'+i,'日常进展 '+i)));
+  const r=projectClient({...directoryReader,url},h.send);
+  assert.ok((await r.context('1001')).memory.every(n=>n.kind==='progress'));
+  assert.ok((await r.capabilities()).actions.includes('project.decisions.read'));
+  const result=await r.decisions('1001'),{items}=result;
+  assert.equal(result.total,2);assert.equal(result.next,null);assert.equal(result.segment,1);
+  assert.deepEqual(items.map(n=>[n.question.id,n.text,n.state]),[
+    ['quality','暂缓扩量','recorded'],['growth','维持原流量','recorded']]);
+  for(const n of items){
+    const card=(await r.questions('1001')).items.find(q=>q.key===n.questionKey);
+    assert.deepEqual(n.question,card.question);
+    assert.equal(n.analysisReceipt,card.latestAttempt.id);
+    assert.equal((await r.note('1001',n.id,n.version)).note.text,n.text);
+  }
+  assert.doesNotMatch(JSON.stringify(result),/日常进展|example-901|sample-b|facts|recommendations|actor|author|项目正文/);
+  await read(h.call(journal,addNote('progress','another','继续推进')));
+  assert.equal((await r.decisions('1001')).revision,result.revision);
+  const newer=ready(ctx,'more',question('quality','线索'));
+  await h.client.analysis(ctx,newer);
+  await assert.rejects(r.decisions('1001',{revision:result.revision}),{status:409});
+  const after=(await r.decisions('1001')).items;
+  assert.equal(after[0].reason,'new_analysis');assert.equal(after[0].text,undefined);
+  assert.equal(after[0].questionKey,items[0].questionKey);assert.deepEqual(after[1],items[1]);
+  assert.equal((await read(h.call('/api/workspace'))).revision,1);
+});
+
+test('decision discovery has a separate grant, exact tenant, current edition and segment',async t=>{
+  const west={...directoryReader,company:'west',token:'w'.repeat(48)};
+  const h=await host(t,[directoryReader,west,lookup]),r=projectClient({...directoryReader,url},h.send);
+  await read(h.call(directoryPath,null,lookup.token),403);
+  await read(h.call(directoryPath,null,tokens[0]),403);
+  await read(h.call(directoryPath,null,root),403);
+  await read(h.call(directoryPath,{},directoryReader.token),404);
+  for(const suffix of ['?page=2','?page=1&page=2','?revision=abc','?includePrivate=1'])
+    await read(h.call(directoryPath+suffix,null,directoryReader.token),422);
+  for(const id of ['1002','1003','1004','1006'])await assert.rejects(r.decisions(id),{status:404});
+  await read(h.west.call(journal,addNote('decision','first','仅西区')));
+  await read(h.call(journal,addNote('decision','first','仅本区')));
+  const w=projectClient({...west,url},h.send);
+  assert.equal((await w.decisions('1001')).items[0].text,'仅西区');
+  const first=(await r.decisions('1001')).items[0];
+  assert.equal(first.text,'仅本区');assert.equal(first.question,undefined);
+  await read(h.call(journal,{op:'supersede',id:first.id,baseVersion:1,demandVersion:'r1',eventId:'replacement',text:'重新核验'}));
+  const updated=await r.decisions('1001');
+  assert.deepEqual(updated.items.map(x=>[x.version,x.text]),[[2,'重新核验']]);
+  await read(h.call(journal,{op:'withdraw',id:first.id,baseVersion:2,demandVersion:'r1',eventId:'undo'}));
+  assert.equal((await r.decisions('1001')).total,0);
+  await read(h.call(journal,addNote('decision','second','只适用第一段')));
+  await h.write(1,change({...row,sidStart:'2020-11-23',expStart:'2020-11-24',
+    segmentHistory:[{number:1,start:row.sidStart,closed:'2020-11-23',sid:'sample-b1'}]}));
+  assert.equal((await r.decisions('1001')).total,0);
+  await h.write(2,change({...row,visibility:'private'}));
+  await assert.rejects(r.decisions('1001'),{status:404});
+});
+
+test('decision pages pin changes, withhold unavailable evidence and reject revoked readers',async t=>{
+  const words={...directoryReader,id:'text-reader',token:'z'.repeat(48),
+    actions:directoryReader.actions.filter(x=>x!=='project.analysis.read')};
+  const h=await host(t,[directoryReader,words]),r=projectClient({...directoryReader,url},h.send);
+  await marked(h);
+  const hidden=await projectClient({...words,url},h.send).decisions('1001');
+  assert.equal(hidden.items[0].reason,'evidence_unavailable');
+  assert.doesNotMatch(JSON.stringify(hidden),/先不放量|questionKey|analysisReceipt|lead-quality/);
+  for(let i=0;i<16;i++)await read(h.call(journal,addNote('decision','note-'+i,'补充决定 '+i)));
+  const {revision,total,next}=await r.decisions('1001');
+  assert.equal(total,17);assert.equal(next,2);
+  const page=await r.decisions('1001',{page:next,revision});
+  assert.equal(page.next,null);assert.equal(page.items[0].text,'先不放量');
+  await assert.rejects(r.decisions('1001',{page:next}),/范围版本/);
+  await h.toggle('app-0',false);
+  await assert.rejects(r.decisions('1001',{page:next,revision}),{status:409});
+  const fresh=await r.decisions('1001');
+  const blocked=await r.decisions('1001',{page:next,revision:fresh.revision});
+  assert.equal(blocked.items[0].state,'needs_review');
+  assert.doesNotMatch(JSON.stringify(blocked),/先不放量|analysisReceipt|questionKey|lead-quality/);
+  await h.toggle(directoryReader.id,false);
+  await assert.rejects(r.decisions('1001'),{status:401});
+});
+
+test('opting into discovery needs new consent and a live grant at the final read',async t=>{
+  const h=await host(t,[lookup]),r=projectClient({...lookup,url},h.send);
+  const apps=JSON.parse(h.env.FLOWDESK_AGENT_CONNECTORS);
+  apps.find(a=>a.id===lookup.id).decisionIndex=true;
+  h.env.FLOWDESK_AGENT_CONNECTORS=JSON.stringify(apps);
+  await assert.rejects(r.decisions('1001'),{status:401});
+  await h.toggle(lookup.id);
+  await read(h.call(journal,addNote('decision','origin','内部决定')));
+  assert.equal((await r.decisions('1001')).total,1);
+  const prepare=h.db.prepare.bind(h.db);
+  let raced=false;
+  t.mock.method(h.db,'prepare',sql=>{
+    if(!raced&&sql.includes('AS MATERIALIZED')&&sql.includes('noteSegment')){
+      raced=true;
+      h.db.batch([prepare("UPDATE agent_connectors SET enabled=0 WHERE company='default' AND connector='note-lookup'")]);
+    }
+    return prepare(sql);
+  });
+  await assert.rejects(r.decisions('1001'),{status:404});assert.ok(raced);
+});
+
+test('only an authorized manager sees an explicitly disabled matching analysis source',async t=>{
+  const h=await host(t,[readingApp]);
+  const state=async()=>read(h.call(questions));
+  assert.equal((await state()).sourceState,undefined);
+  await h.toggle('app-0',false);
+  assert.equal((await state()).sourceState,undefined); // never delivered
+  await h.toggle('app-0');
+  const snapshot=await h.client.context('1001');
+  await h.client.analysis(snapshot,analysis(snapshot));
+  await h.toggle('app-0',false);
+  const off=await state();
+  assert.equal(off.sourceState,'disabled');assert.equal(off.enabled,false);assert.deepEqual(off.items,[]);
+  assert.doesNotMatch(JSON.stringify(off),/app-0|example-901|sample-a|lead-quality|模拟分析/);
+  const ordinary=await read(agentApi(new Request(url+prefix+questions),h.db,h.env,
+    {actor:{managementRole:'admin',workAssistant:false},entries:[]}));
+  assert.equal(ordinary.sourceState,undefined);
+  assert.equal((await read(h.call(questions,null,readingApp.token))).sourceState,undefined);
+  assert.equal((await read(h.call('analysis-results?view=questions&ids=1001'))).sourceState,undefined);
+  assert.equal((await read(h.west.call(questions))).sourceState,undefined);
+  assert.equal((await read(h.call(questions.replace('1001','1002')))).sourceState,undefined);
+  const saved=h.env.FLOWDESK_AGENT_CONNECTORS;
+  h.env.FLOWDESK_AGENT_CONNECTORS=saved.replace(tokens[0],'Q'.repeat(45));
+  assert.equal((await state()).sourceState,undefined);
+  h.env.FLOWDESK_AGENT_CONNECTORS=saved;
+  await h.toggle('app-0');
+  assert.equal((await state()).sourceState,undefined);
+  assert.equal((await state()).items.length,0);
+});
+
+test('a disputed source hides the original conclusion; private entries stay out of a reopened project',async t=>{
+  const h=await host(t,[directoryReader]),r=projectClient({...directoryReader,url},h.send);
+  await marked(h);
+  const first=await r.decisions('1001');
+  // Simulate an outstanding correction on a retained edition without changing the note.
+  h.db.batch([h.db.prepare(`INSERT INTO project_corrections
+    (company,demand,memory_seq,receipt_seq,revision,source_version,payload,actor,author,at,nonce)
+    SELECT m.company,p.demand,m.seq,p.seq,1,'mock-v2','{}','test','test',m.at,'mock'
+    FROM project_memory m JOIN project_analysis p ON p.company=m.company AND p.receipt=m.payload->>'$.analysisReceipt'
+    WHERE m.kind='decision'`)]);
+  await assert.rejects(r.decisions('1001',{revision:first.revision}),{status:409});
+  const held=await r.decisions('1001');
+  assert.equal(held.items[0].reason,'correction_pending');
+  assert.doesNotMatch(JSON.stringify(held),/先不放量|analysisReceipt|questionKey/);
+  await h.write(1,change({...row,visibility:'private'}));
+  await assert.rejects(r.decisions('1001'),{status:404});
+  const {version}=await read(h.call(journal+'&view=versions'));
+  await read(h.call(journal,{...addNote('decision','personal','仅限本人'),demandVersion:version}));
+  await h.write(2,change({...row,visibility:'workspace'}));
+  const reopened=await r.decisions('1001');
+  assert.doesNotMatch(JSON.stringify(reopened),/仅限本人|personal|先不放量/);
+});
+
+test('a live source or a changed registration never displays a retired-source warning',async t=>{
+  const extra={...readingApp,id:'second-supplier',actions:['project.context.read','analysis.submit']};
+  const h=await host(t,[extra]),snapshot=await h.client.context('1001');
+  await h.client.analysis(snapshot,analysis(snapshot));await h.toggle('app-0',false);
+  const active=await read(h.call(questions));
+  assert.equal(active.enabled,true);assert.equal(active.sourceState,undefined);
+  await h.toggle(extra.id,false);
+  assert.equal((await read(h.call(questions))).sourceState,'disabled');
+  const prepare=h.db.prepare.bind(h.db);
+  let raced=false;
+  t.mock.method(h.db,'prepare',sql=>{
+    if(!raced&&sql.includes(') disabled')){
+      raced=true;
+      h.db.batch([prepare("UPDATE agent_connectors SET enabled=1,generation='another' WHERE connector='app-0'")]);
+    }
+    return prepare(sql);
+  });
+  assert.equal((await read(h.call(questions))).sourceState,undefined);assert.ok(raced);
 });
