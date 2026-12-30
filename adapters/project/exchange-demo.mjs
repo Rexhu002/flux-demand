@@ -95,12 +95,20 @@ export async function exchangeDemo(rehearse){
     // The second host knows only the project id. It discovers the question
     // and both receipts without a model, a transferred file or peer token.
     const resume=()=>read(url,peer.token,['--checks'],undefined,'resume');
+    const scan=(...args)=>read(url,peer.token,['--all',...args],undefined,'lead-checks');
     const directory=await read(url,apps.evidenceReader,[],undefined,'lead-checks');
     const discovered=(await resume()).leadChecks;
     assert.deepEqual(discovered.items,directory.items);
     assert.notEqual(discovered.revision,directory.revision);
     assert.equal(discovered.checked,1);assert.equal(discovered.partial,false);
     const [issue]=discovered.items;
+    const report=await scan('1',discovered.revision);
+    assert.deepEqual(report.items,[{...issue,page:1}]);
+    assert.deepEqual(report.locations.opposite,{count:1,pages:[1]});
+    assert.match(report.message,/Agent 查询 24 条、固定代码 32 条/);
+    assert.match(report.message,/Agent 查询 \+3\.09%、固定代码 -5\.50%/);
+    assert.equal(report.independence,'unknown');
+    console.log('PASS 按项目定位分歧。'+report.message);
     assert.equal(issue.question.id,question);assert.equal(issue.state,'different');
     const pins=issue.sources.map(s=>s.receipt);
     assert.deepEqual(new Set(pins),new Set(receipts));
@@ -170,6 +178,12 @@ export async function exchangeDemo(rehearse){
     assert.equal(change.examplePair.afterPct,pairs[0].rightPct);
     assert.deepEqual((await read(url,apps.evidenceReader,[],undefined,'lead-checks')).items,again.leadChecks.items);
     console.log('PASS 仅用项目编号复查订正。模拟查询侧中间日有效线索 24 → 32，三日有效 CPA 涨幅 +3.09% → −5.50%。原手记未改。');
+    await assert.rejects(scan('1',discovered.revision),{code:'HTTP_409'});
+    const rescanned=await scan();
+    assert.deepEqual(rescanned.counts,{matched:1});
+    assert.deepEqual(rescanned.changeCounts,{aligned:1});
+    assert.equal(rescanned.attention,1);
+    assert.match(rescanned.message,/从 24 变为 32/);
     const changed=await verify(every);
     assert.deepEqual(changed.differences,['analysis']);
     assert.deepEqual(changed.current.checks.changeCounts,{aligned:1});
@@ -190,6 +204,7 @@ export async function exchangeDemo(rehearse){
     await owner(path,{connector:peer.id,enabled:false,generation});
     await assert.rejects(verify(current),{code:'HTTP_401'});
     await assert.rejects(verify(latest),{code:'HTTP_401'});
+    await assert.rejects(scan(),{code:'HTTP_401'});
     await assert.rejects(resume(),{code:'HTTP_401'});
     assert.deepEqual(await packet(),refreshed);
     assert.equal((await owner('/api/workspace')).revision,1);

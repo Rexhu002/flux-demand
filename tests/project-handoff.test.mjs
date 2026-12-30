@@ -202,6 +202,7 @@ test('proof includes candidates beyond the first 32 summaries, even for a choice
   assert.deepEqual(start.checks.counts,{matched:32});
   const sharedView=await b.handoff(id,{expected:start});
   assert.equal(sharedView.state,'same_view');assert.match(sharedView.message,/仅统计前 32 题/);
+  assert.match(sharedView.message,/lead-checks 1 --all/);
   // Withdraw the third candidate of question 33. It stays off the first
   // four pages. Every displayed item is unchanged, but the complete index moved.
   const prior=(await b.resume(id,checks)).leadChecks;

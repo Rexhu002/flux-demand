@@ -61,7 +61,7 @@
 
 公司可用本地 Agent 读取授权项目、[只读实验复核进度](scripts/项目分析接入.md#读取实验复核)、回传独立分析、提交待收录短句。用 `node adapters/project/check.mjs` 进行隔离自检。登记、授权、JSON Schema 与如流分工见[项目分析接入](scripts/项目分析接入.md)。既有应用无需改动，未授权的来源无法读项目。
 
-只知道项目编号也能[找回本段需要核对的问题](scripts/双端联调.md#从项目编号查本段差异)。例如 `node adapters/project/cli.mjs resume 1001 --checks` 同时列出共享进度、两路逐日线索的差异和待补数项。只查数据用 `lead-checks 1001`。两个入口都只读已有回执。
+只知道项目编号也能[找回本段需要核对的问题](scripts/双端联调.md#从项目编号查本段差异)。例如 `node adapters/project/cli.mjs resume 1001 --checks` 同时列出共享进度、两路逐日线索的差异和待补数项。只查数据用 `lead-checks 1001`。想找出速览以外的分歧，用 [`lead-checks 1001 --all`](scripts/双端联调.md#核对全段并回到原始依据) 返回优先问题、差异日、覆盖和原页码。均只读已有回执。
 
 两个独立宿主可[核对共享项目记录、指定问题或本段整份回执清单](scripts/双端联调.md#一次核对整段取数)。发送方使用 `handoff 1001 --checks`，接收方以自己的授权使用 `handoff 1001 --verify`。用 `node adapters/project/check.mjs --exchange` 在本机演练收录、跨端接续、两路有效线索的差异和订正。演练使用独立 CLI 与模拟数据。
 

@@ -60,16 +60,23 @@ function dailyChanges(left,right,dates){
 function compareWindow(left,right,start,through,excluded){
   const dates=ordered([...left.byDate.keys()]).filter(d=>d>=start&&d<=through&&!excluded.includes(d));
   const a=aggregate(left,dates),b=aggregate(right,dates);
+  const changes=dailyChanges(left,right,dates);
+  // A sign flip either side of an exact tie can be entirely due to the
+  // spend tolerance already used by dailyChanges. Deep conversions and
+  // unrelated arms must not turn it into a valid-CPA direction alert.
+  const changedCosts=new Set(changes.filter(c=>c.field!=='deep').map(c=>c.armId));
   const pairs=a.pairs.map(({control,treatment,effective})=>{
     const other=b.pairs.find(p=>p.control===control&&p.treatment===treatment).effective;
     const opposite=effective===null||other===null?null:effective<0&&other>0||effective>0&&other<0;
-    return {control,treatment,leftPct:effective,rightPct:other,opposite};
+    const pair={control,treatment,leftPct:effective,rightPct:other,opposite};
+    return opposite&&!changedCosts.has(control)&&!changedCosts.has(treatment)?
+      {...pair,opposite:false,withinAmountTolerance:true}:pair;
   });
-  const changes=dailyChanges(left,right,dates);
   const missingBase=pairs.some(p=>p.opposite===null);
   const state=changes.length?'different':missingBase?'missing_base':'matched';
   const message=(changes.length?changes.length+' 处逐日差异，请先核对 '+changes[0].date+'。':'逐日基础量一致。')+
     (pairs.some(p=>p.opposite)?'两路有效 CPA 变化方向相反。':'')+
+    (pairs.some(p=>p.withinAmountTolerance)?'金额精度内的尾差未计入反向变化。':'')+
     (missingBase?'部分组缺有效线索或对照基数，相应涨幅留空。':'');
   return {state,message,startDate:start,endDate:through,excludedDates:excluded,pairedDays:dates.length,
     left:a.groups,right:b.groups,pairs,changes};
@@ -261,7 +268,10 @@ function summarize(rows,places,bad,apps){
   return item;
 }
 
-export async function readLeadChecks(db,{company,apps,id,params,access,args,status,priorStatus,page,withIndex,audience,bad,conflict,missing}){
+export async function readLeadChecks(db,{company,apps,id,params,access,args,status,priorStatus,page,withIndex,expanded,audience,bad,conflict,missing}){
+  // Read up to four normal pages for opt-in scans. Keep page numbers and
+  // the reader-bound revision identical so any result can reopen in place.
+  const span=expanded?4:1;
   const expected=params.get('revision');
   if(expected!==null&&!/^[0-9a-f]{64}$/.test(expected)||page>1&&!expected)bad();
   // An opt-in handoff binds all immutable receipts, even later pages and
@@ -293,7 +303,7 @@ export async function readLeadChecks(db,{company,apps,id,params,access,args,stat
     FROM visible v LEFT JOIN selected s ON 1 LEFT JOIN project_analysis p ON p.seq=s.seq
     LEFT JOIN project_analysis prior ON s.n=2 AND prior.seq=s.prior_seq
     ORDER BY s.latest DESC,s.connector,s.skill`)
-    .bind(...args,checksSize,(page-1)*checksSize).all();
+    .bind(...args,checksSize*span,(page-1)*checksSize).all();
   if(!results.length)missing();
   const {record_version:demandVersion,segment,places,total}=results[0];
   const profiles=apps.filter(a=>a.enabled&&a.actions.includes('analysis.submit')&&a.demandIds.includes(id))
@@ -313,6 +323,7 @@ export async function readLeadChecks(db,{company,apps,id,params,access,args,stat
   const placements=JSON.parse(places);
   return {schemaVersion:1,view:'lead-checks',company,demandId:id,demandVersion,segment,timezone:'Asia/Shanghai',
     method:'ordinary',requiresHumanDecision:true,state:total?'available':'no_visible_evidence',
-    page,revision,...(withIndex?{index}:{}),total,next:total>page*checksSize?page+1:null,
+    page,revision,...(withIndex?{index}:{}),...(expanded?{span}:{}),total,
+    next:total>(page+span-1)*checksSize?page+span:null,
     items:[...groups.values()].map(rows=>summarize(rows,placements,bad,apps))};
 }

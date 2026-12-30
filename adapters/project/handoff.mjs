@@ -90,7 +90,7 @@ function sameChecks(a,b){
 }
 
 // Readers can agree on the very same discrepancy or lack of evidence.
-function explain(state,{analysis,checks,needsReview},differences){
+function explain(state,{analysis,checks,needsReview,demandId},differences){
   if(state==='same_reader')return '两次读取使用同一应用，请换另一位已授权读者。';
   if(state==='empty')return '当前没有可接续的共享记录。'+(checks?'本段也没有可见的逐日问题。':'');
   const note=needsReview?'仍有 '+needsReview+' 条记录待复核。':'';
@@ -105,6 +105,7 @@ function explain(state,{analysis,checks,needsReview},differences){
     const revised=(changeCounts.aligned||0)+(changeCounts.diverged||0)+(changeCounts.revised||0);
     return scope+note+(differences.includes('analysis')?'本端有 '+total+' 题。':'本段 '+total+' 题的回执清单一致。')+
       (partial?'仅统计前 '+checked+' 题，未逐题核对其余结果。':'')+summary+'。'+
+      (partial?'在本端用 lead-checks '+demandId+' --all 从头核对。':'')+
       (revised?revised+' 题有可追溯的数值变化。':'')+
       (pathCounts.shared?pathCounts.shared+' 题存在共用作业、应用或上游。':'')+'来源是否独立仍须人工确认。';
   }

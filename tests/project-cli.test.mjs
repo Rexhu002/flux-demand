@@ -1,17 +1,17 @@
 import {execFile} from 'node:child_process';
 import {test} from 'node:test';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {copyFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import assert from 'node:assert/strict';
 import {rehearseProject} from '../adapters/project/check.mjs';
 
-async function run(command,env={},body,error){
+async function run(command,env={},body,error,entry='adapters/project/cli.mjs'){
   const input=typeof body==='string'?body:JSON.stringify(body);
   // Keep the parent event loop free to retire loopback sockets during a
   // sequence of CLI invocations; do not reuse a connection closed while blocked.
   const {status,stdout,stderr}=await new Promise((resolve,reject)=>{
-    const child=execFile(process.execPath,['adapters/project/cli.mjs',...command.split(' ')],
+    const child=execFile(process.execPath,[entry,...command.split(' ')],
       {cwd:new URL('../',import.meta.url),env,encoding:'utf8',timeout:20000,maxBuffer:1024*1024},
       (err,stdout,stderr)=>resolve({status:err?err.code:0,stdout,stderr}));
     child.stdin.on('error',err=>{if(err.code!=='EPIPE')reject(err);});
@@ -38,6 +38,7 @@ test('Flowdesk CLI rejects credentials in URLs, unknown routes and oversized or 
     await run('projects',{...env,LOCAL_FLOWDESK_URL:url},null,'CONFIG_REQUIRED');
   for(const command of ['resume 1001 --all','resume 1001 2','resume 1001 --previous 5','approve 1001','context 0','review 1001/decision','context 1001 --all','history 1001 0',
     'questions 1001 -1','evidence 1001 ../secret','projects --all 1','submit 1001 --url',
+    'lead-checks 1001 --all 2','lead-checks 1001 --all --all','lead-checks 1001 --all 5 bad',
     'note 1001 ../secret 1','note 1001 thread','note 1001 thread 0','note 1001 thread 9007199254740992','note 1001 thread 1 --all']){
     await run(command,env,null,'INVALID_ARGUMENT');
   }
@@ -329,6 +330,25 @@ test('self-hosted CLI prepares all shared comparisons only after three paired da
     await run(traceCmd+' --pin '+held.traceRevision,env,undefined,'HTTP_409');
     assert.equal((await owner('/api/workspace')).revision,3);
   },{materials:true});
+});
+
+test('a portable CLI keeps its basic reads and names each missing optional reader',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'flowdesk-cli-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const copy=name=>copyFileSync(new URL('../adapters/project/'+name,import.meta.url),join(dir,name));
+  for(const name of ['cli.mjs','client.mjs','contract.mjs'])copy(name);
+  await rehearseProject(async({url,apps})=>{
+    const env={LOCAL_FLOWDESK_URL:url,LOCAL_FLOWDESK_COMPANY:'default',LOCAL_FLOWDESK_TOKEN:apps.evidenceReader};
+    const local=(command,error)=>run(command,env,undefined,error,join(dir,'cli.mjs'));
+    assert.equal((await local('lead-checks 1001')).total,0);
+    for(const [command,name] of [['lead-checks 1001 --all','lead-scan.mjs'],['handoff 1001 --checks','handoff.mjs']]){
+      const {message}=await local(command,'MISSING_READER_MODULE');
+      assert.ok(message.includes(name)&&!message.includes(dir));
+      copy(name);
+      const result=await local(command);
+      assert.equal((result.checks||result).total,0);
+    }
+  });
 });
 
 test('compare-leads reads two scoped receipts through localhost without sharing a user session',async()=>{

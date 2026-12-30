@@ -449,7 +449,7 @@ export async function agentApi(request,db,env,account=null){
       const actions=agentPermissions(ctx);
       return agentReply({schemaVersion:1,actions,confirmVia:['workspace'],canDecide:!!account,
         ...(ctx.service&&actions.includes('project.analysis.read')?{
-          features:{leadChecks:true,...(actions.includes('project.resume.read')?{checkHandoff:true}:{})}
+          features:{leadChecks:true,leadCheckScan:true,...(actions.includes('project.resume.read')?{checkHandoff:true}:{})}
         }:{})});
     }
     if(route==='projects'||route.startsWith('projects/')||route==='analysis-results')

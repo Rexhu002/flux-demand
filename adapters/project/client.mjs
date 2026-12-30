@@ -260,19 +260,21 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
       percent(p.beforePct)&&percent(p.afterPct);
   }
   const leadChecks=(id,options)=>readCheckPage(id,options);
-  async function readCheckPage(id,options={},withIndex=false){
+  async function readCheckPage(id,options={},withIndex=false,span=1){
     if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['page','revision'].includes(k)))
       throw Error('仅支持按本段原始回执分页核对');
     const {page=1,revision}=options;
     if(!Number.isInteger(page)||page<1||page>999999)throw Error('请核对问题清单页码');
     checkRevision(page,revision);
-    const r=await api('analysis-results',{view:'lead-checks',demandId:requireId(id),page,...(withIndex?{withIndex:1}:{}),...(revision?{revision}:{})});
+    const r=await api('analysis-results',{view:'lead-checks',demandId:requireId(id),page,
+      ...(span===4?{span}:{}),...(withIndex?{withIndex:1}:{}),...(revision?{revision}:{})});
     const invalid=()=>{throw Error('问题清单与本次读取不符，请重新核对。');};
     if(r.schemaVersion!==1||r.company!==company||r.demandId!==id||r.view!=='lead-checks'||r.method!=='ordinary'||
       r.requiresHumanDecision!==true||!Number.isSafeInteger(r.segment)||r.segment<1||!r.demandVersion||r.page!==page||
       !/^[a-f0-9]{64}$/.test(r.revision)||revision&&revision!==r.revision||!Number.isSafeInteger(r.total)||r.total<0||
-      r.state!==(r.total?'available':'no_visible_evidence')||r.next!==(r.total>8*page?page+1:null)||
-      !Array.isArray(r.items)||r.items.length!==Math.max(0,Math.min(8,r.total-8*(page-1))))invalid();
+      r.state!==(r.total?'available':'no_visible_evidence')||r.span!==(span===4?span:undefined)||
+      r.next!==(r.total>8*(page+span-1)?page+span:null)||
+      !Array.isArray(r.items)||r.items.length!==Math.max(0,Math.min(8*span,r.total-8*(page-1))))invalid();
     const seen=new Set();
     for(const item of r.items){
       const q=item?.question?.id;
@@ -315,16 +317,18 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
       end.revision!==current.revision||end.segment!==current.segment||end.demandVersion!==current.demandVersion)checksChanged();
     return {...current,leadChecks:summary};
   }
-  // Both resume and handoff summarize the same bounded set. The optional
-  // server index covers remaining pages without fetching their contents.
-  async function checkBatch(id,current,first){
-    const {revision,total,state}=first,items=[],counts={},pathCounts={},changeCounts={};
+  // Only an explicit scan goes beyond the four pages shared by resume and
+  // handoff. Each request pins the original version and uses ordinary page
+  // numbers, even when the server returns four pages at once.
+  async function checkBatch(id,current,first,scan=false){
+    const {revision,total,state,span=1}=first,items=[],counts={},pathCounts={},changeCounts={};
     let part=first;
-    for(;;){
+    for(let calls=1;;calls++){
       if(part.demandVersion!==current.demandVersion||part.segment!==current.segment||part.total!==total)checksChanged();
-      items.push(...part.items);
-      if(!part.next||part.page===4)break;
-      part=await leadChecks(id,{page:part.next,revision});
+      if(scan)items.push(...part.items.map((item,i)=>({...item,page:part.page+Math.floor(i/8)})));
+      else items.push(...part.items);
+      if(!part.next||calls===(scan?32:4))break;
+      part=await readCheckPage(id,{page:part.next,revision},false,span);
     }
     if(new Set(items.map(i=>i.question.id)).size!==items.length)checksChanged();
     // A matching number can come from the same underlying job. Report
@@ -533,11 +537,22 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
   const captureStatus=async(id,ref)=>(await capture()).status(requireId(id),ref);
   const client={prepareCapture,submitCapture,captureStatus,recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,decisions,resume,correctionPreview,lineage,handover,citations,impact,references,referenceChecks,readReview,reviewLeads,reviewMaterials,reviewTrace,reviewBrief,reviewBriefAll,decisionReview,questions,question,attention,attentionBatch,history,evidence,analysis,observation,propose};
   // Keep the basic two-file client usable without the optional tools.
+  async function readerModule(name){
+    try{return await (name==='handoff.mjs'?import('./handoff.mjs'):import('./lead-scan.mjs'));}
+    catch(error){
+      if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;
+      throw Object.assign(Error('本地缺少配套文件，请把同版本的 '+name+' 放在 client.mjs 旁再试。'),
+        {cliCode:'MISSING_READER_MODULE'});
+    }
+  }
   async function handoff(id,options={}){
-    const {readHandoff}=await import('./handoff.mjs');
+    const {readHandoff}=await readerModule('handoff.mjs');
     return readHandoff({api,compareLeads,readCheckPage,checkBatch},requireId(id),base.origin,company,options);
   }
-  return {...client,compareLeads,leadChecks,handoff,async reviewChanges(checkpoint){
+  return {...client,compareLeads,leadChecks,handoff,async leadChecksAll(id,options){
+    const {scanLeadChecks}=await readerModule('lead-scan.mjs');
+    return scanLeadChecks({api,readCheckPage,checkBatch},requireId(id),options);
+  },async reviewChanges(checkpoint){
     const {reviewChanges}=await import('./review-changes.mjs');
     return reviewChanges(client,base.origin,company,token,checkpoint);
   },async reviewDaily(checkpoint){
