@@ -25,7 +25,7 @@ globalThis.ProjectCapture=(()=>{
     const form=dialog.querySelector('form'),send=form.querySelector('[type=submit]'),noteOnlyBtn=form.querySelector('[data-vc-note-only]'),error=form.querySelector('[role=alert]');
     const fields=[...form.querySelectorAll('.vc-part')].map(el=>({el,check:el.querySelector('input'),
       type:el.querySelector('select'),body:el.querySelector('textarea')}));
-    let sending=false,checkingPlan=false,noteOnlyChosen=false;
+    let sending=false,checkingPlan=false,noteOnlyChosen=false,submitSeq=0;
     const plan=ProjectReviews.plan(row,form.querySelector('[data-watch]'),()=>dialog.open&&active(),signal,()=>{
       if(!sending&&!noteOnlyChosen)update();
     });
@@ -33,8 +33,10 @@ globalThis.ProjectCapture=(()=>{
       return fields.filter(f=>f.check.checked).map(f=>({kind:f.type.value,text:f.body.value.trim()}));
     }
     function update(){
+      const locked=sending||checkingPlan;
       for(const {el,check,type,body} of fields){
-        type.disabled=body.disabled=!check.checked;
+        check.disabled=locked;
+        type.disabled=body.disabled=locked||!check.checked;
         el.classList.toggle('vc-off',!check.checked);
         const note=el.querySelector('small');
         const declined=check.checked&&ProjectFocus.declines(body.value);
@@ -42,6 +44,7 @@ globalThis.ProjectCapture=(()=>{
         note.textContent=declined?'只记录原文，不设提醒':'';
         body.style.height='auto';body.style.height=Math.min(body.scrollHeight+3,132)+'px';
       }
+      plan.setLocked?.(locked);
       const items=selection();
       plan.update(items);
       const invalid=!items.length||items.some(p=>!p.text);
@@ -53,10 +56,11 @@ globalThis.ProjectCapture=(()=>{
     }
     return new Promise(resolve=>{
       const owner=chat?document.querySelector('#project-inbox[open]'):null;
-      const dismiss=()=>{plan.abortLoad();dialog.close();};
+      const dismiss=()=>{++submitSeq;checkingPlan=false;plan.abortLoad();dialog.close();};
       const close=()=>{if(!sending)dismiss();};
       let result;
       const finish=()=>{
+        ++submitSeq;checkingPlan=false;
         plan.abortLoad();
         dialog.remove();
         signal?.removeEventListener('abort',dismiss);
@@ -69,37 +73,55 @@ globalThis.ProjectCapture=(()=>{
         if(!active()||!store.current()||!store.expected||store.expected!==(demoMode?'demo':workspaceState.access?.demandVersions?.[row.id])){
           error.hidden=false;error.textContent='项目已变化，请返回核对原文。';return;
         }
-        const items=selection();
-        if(!items.length||items.some(p=>!p.text))return;
+        const confirmedItems=selection();
+        if(!confirmedItems.length||confirmedItems.some(p=>!p.text))return;
+        const confirmedSig=JSON.stringify(confirmedItems);
+        const confirmedToggle=plan.toggleChecked?.();
+        const mySeq=++submitSeq;
         if(forceNoteOnly){
           noteOnlyChosen=true;checkingPlan=false;plan.abortLoad();
         }else{
           noteOnlyChosen=false;error.hidden=true;
-          plan.update(items);
-          if(plan.requiresCheck(items)&&!plan.loaded()){
+          plan.update(confirmedItems);
+          if(plan.requiresCheck(confirmedItems)&&!plan.loaded()){
             checkingPlan=true;update();
             if(plan.failed()&&!plan.reading())plan.retry();
             await plan.ready();
-            if(noteOnlyChosen)return;
+            if(mySeq!==submitSeq||noteOnlyChosen)return;
             checkingPlan=false;
             if(!active()||!dialog.open)return;
-            if(plan.failed()&&plan.requiresCheck(selection())){
+            if(JSON.stringify(selection())!==confirmedSig||plan.toggleChecked?.()!==confirmedToggle){
+              error.hidden=false;
+              error.textContent='内容已变化，请重新核对后再确认。';
+              update();
+              return;
+            }
+            if(plan.failed()&&plan.requiresCheck(confirmedItems)){
               error.hidden=false;
               error.textContent='未能读取复核条件，已保留原文。请点击重试，或选择「仅记录，不提醒」。';
               update();
               return;
             }
           }else if(plan.reading()){
+            checkingPlan=true;update();
             await Promise.race([plan.ready(),new Promise(r=>setTimeout(r,1500))]);
-            if(noteOnlyChosen||!active()||!dialog.open)return;
+            if(mySeq!==submitSeq||noteOnlyChosen)return;
+            checkingPlan=false;
+            if(!active()||!dialog.open)return;
+            if(JSON.stringify(selection())!==confirmedSig||plan.toggleChecked?.()!==confirmedToggle){
+              error.hidden=false;
+              error.textContent='内容已变化，请重新核对后再确认。';
+              update();
+              return;
+            }
           }
         }
+        if(mySeq!==submitSeq||!active()||!dialog.open)return;
         sending=true;form.inert=true;send.textContent='保存中…';
         try{
-          const finalItems=selection();
-          const planPayload=forceNoteOnly?(plan.hasWatch(finalItems)?{reviewPlan:'note'}:{}):(plan.update(finalItems)||{});
-          const records=await store.save({op:'capture',parts:finalItems,...planPayload,...(chat?{via:'chat'}:{})});
-          if(records?.length!==finalItems.length)throw Error('未收到完整回执，请重试。');
+          const planPayload=forceNoteOnly?(plan.hasWatch(confirmedItems)?{reviewPlan:'note'}:{}):(plan.update(confirmedItems)||{});
+          const records=await store.save({op:'capture',parts:confirmedItems,...planPayload,...(chat?{via:'chat'}:{})});
+          if(records?.length!==confirmedItems.length)throw Error('未收到完整回执，请重试。');
           result=records;dialog.close();
         }catch(err){
           sending=false;noteOnlyChosen=false;form.inert=false;
@@ -111,7 +133,10 @@ globalThis.ProjectCapture=(()=>{
       dialog.addEventListener('close',finish,{once:true});
       dialog.oncancel=e=>{if(sending)e.preventDefault();};
       form.querySelectorAll('[data-vc-close]').forEach(b=>{b.onclick=close;});
-      form.oninput=()=>{error.hidden=true;update();};
+      form.oninput=()=>{
+        if(checkingPlan){++submitSeq;checkingPlan=false;}
+        error.hidden=true;update();
+      };
       noteOnlyBtn.onclick=()=>{void submitCapture(true);};
       form.onsubmit=e=>{e.preventDefault();void submitCapture(false);};
       signal?.addEventListener('abort',dismiss,{once:true});

@@ -340,15 +340,15 @@ async function main(){
   }
 }
 
-// P1.1 regression: conditional reviewPlan binding under slow network (2.9s),
-// timeout (>5s) retry with text preserved, and explicit note-only opt-out.
+// P1.1 regression: conditional reviewPlan binding under slow network (3.8s) with edit lock,
+// cancel-before-response guard, timeout (>5s) retry with text preserved, and explicit note-only opt-out.
 async function verifyReviewPlanBinding(executablePath){
   const {experiment,day}=await import('../../tests/review-fixture.mjs');
   const {projectClient}=await import('../../adapters/project/client.mjs');
   const dir=mkdtempSync(join(tmpdir(),'flowdesk-wx-rev-'));
   const password=crypto.randomUUID(),errors=[];
   const source={id:'quality-app',token:crypto.randomUUID(),company:'default',label:'线索质量核查',
-    demandIds:['1','2'],actions:['project.context.read','analysis.submit']};
+    demandIds:['1','2','3'],actions:['project.context.read','analysis.submit']};
   const policy={type:'lead_dedup',connector:source.id,skill:'quality',version:'1',question:'lead-quality',
     provider:'fixture',aggregation:'group_sum',check:'duplicates_left',unit:'条',maxAgeMinutes:60,
     notBefore:'2025-01-01T00:00:00.000Z'};
@@ -372,7 +372,8 @@ async function verifyReviewPlanBinding(executablePath){
     };
     const r1=experiment({last:7,places:['卡片']});
     const r2={...experiment({last:7,places:['卡片']}),id:2,title:'慢网核对排序'};
-    await post('/api/workspace',{revision:0,changes:[{c:'demands',k:'1',v:r1},{c:'demands',k:'2',v:r2}]});
+    const r3={...experiment({last:7,places:['卡片']}),id:3,title:'慢网取消核对'};
+    await post('/api/workspace',{revision:0,changes:[{c:'demands',k:'1',v:r1},{c:'demands',k:'2',v:r2},{c:'demands',k:'3',v:r3}]});
     await post('/api/agent/v1/connectors',{connector:source.id,enabled:true,generation:''});
     const client=projectClient({url:base,company:source.company,token:source.token});
     const report=async(demandId,status,value)=>{
@@ -388,6 +389,7 @@ async function verifyReviewPlanBinding(executablePath){
     };
     await report(1,'review',2);
     await report(2,'review',2);
+    await report(3,'review',2);
     db=new DatabaseSync(join(dir,'flowdesk.sqlite'),{readOnly:true});
     const events=()=>db.prepare('SELECT count(*) n FROM project_review_events').get().n;
     const memories=d=>db.prepare("SELECT payload FROM project_memory WHERE demand=?").all(String(d)).map(r=>JSON.parse(r.payload));
@@ -398,9 +400,19 @@ async function verifyReviewPlanBinding(executablePath){
       locale:'zh-CN',timezoneId:'Asia/Shanghai',reducedMotion:'reduce',viewport:{width:1360,height:850}});
     page.setDefaultTimeout(15000);
     page.on('pageerror',e=>errors.push(e.message));
+    const captureRequests=[];
+    page.on('request',req=>{
+      if(req.method()!=='POST')return;
+      const u=new URL(req.url());
+      if(u.pathname!=='/api/project-memory')return;
+      try{
+        const body=JSON.parse(req.postData()||'{}');
+        if(body.op==='capture')captureRequests.push({id:u.searchParams.get('id'),body});
+      }catch{}
+    });
     const q=s=>page.locator(s);
 
-    // Case A: >5s timeout -> keep dialog & text, offer retry or explicit note-only
+    // Case A: >5s timeout -> keep dialog & text, unlock fields, offer retry or explicit note-only
     await page.route(u=>u.pathname==='/api/agent/v1/projects/1/review',async route=>{
       await new Promise(r=>setTimeout(r,6200));
       await route.abort().catch(()=>{});
@@ -413,6 +425,7 @@ async function verifyReviewPlanBinding(executablePath){
     assert.equal(await q('.vc-review[open]').count(),1);
     assert.equal(await q('.vc-review[open] [data-vc-note-only]').isVisible(),true);
     assert.match(await q('.vc-review[open] [type=submit]').innerText(),/重试核对并记下/);
+    assert.equal(await q('.vc-review[open] textarea').first().isDisabled(),false,'fields must unlock after timeout');
     assert.equal(await q('.vc-review[open] textarea').first().inputValue(),'先不放量');
     assert.equal(await q('.vc-review[open] textarea').last().inputValue(),compound.split('，')[1]);
     assert.equal(memories(1).length,0);
@@ -428,19 +441,60 @@ async function verifyReviewPlanBinding(executablePath){
     await new Promise(r=>setTimeout(r,1500));
     assert.equal(events(),0,'note-only record must never emit a review event');
 
-    // Case C: 2.9s slow /review with immediate confirm -> waits, binds watchCheck, 0->1 event
+    // Case C: 3.8s slow /review -> fields locked during check, unconfirmed edits blocked,
+    // request body + SQLite + UI waiting range all match confirmed 3 days, then 0->1 event on pass
     await page.route(u=>u.pathname==='/api/agent/v1/projects/2/review',async route=>{
-      await new Promise(r=>setTimeout(r,2900));
+      await new Promise(r=>setTimeout(r,3800));
       await route.continue();
     });
     await page.goto(base+'/?edition=v2#projects/2');
     await q('.vm-form textarea').fill(compound);
     await q('.vm-form [type=submit]').click();
     await q('.vc-review[open] [type=submit]').click();
+    await q('.vc-review[open] [type=submit]').filter({hasText:/正在核对复核条件/}).waitFor();
+    assert.equal(await q('.vc-review[open] .vc-part input').first().isDisabled(),true);
+    assert.equal(await q('.vc-review[open] .vc-part select').first().isDisabled(),true);
+    assert.equal(await q('.vc-review[open] .vc-part textarea').last().isDisabled(),true);
+    assert.equal(await q('.vc-review[open] .vr-plan input').isDisabled(),true);
+    assert.equal(await q('.vc-review[open] [data-vc-note-only]').isDisabled(),false);
+    assert.equal(await q('.vc-review[open] [data-vc-close]').last().isDisabled(),false);
+    await page.keyboard.type('五个完整日');
+    assert.match(await q('.vc-review[open] .vc-part textarea').last().inputValue(),/三个完整日/);
     await q('.vc-saved').filter({hasText:/已记录 2 项/}).waitFor({timeout:12000});
+    const req2=captureRequests.filter(r=>r.id==='2');
+    assert.equal(req2.length,1,'must emit exactly 1 capture request for project 2');
+    assert.match(req2[0].body.parts[1].text,/三个完整日/);
+    assert.doesNotMatch(req2[0].body.parts[1].text,/五个完整日/);
+    assert.ok(typeof req2[0].body.reviewPlan==='string'&&req2[0].body.reviewPlan.length>0);
     const m2=memories(2);
     assert.equal(m2.length,2);
-    assert.ok(m2.some(p=>typeof p.watchCheck==='string'&&p.watchCheck.length>0),'watchCheck must persist after 2.9s review read');
+    const action2=m2.find(p=>p.kind==='action');
+    assert.match(action2.text,/三个完整日/);
+    assert.doesNotMatch(action2.text,/五个完整日/);
+    assert.ok(typeof action2.watchCheck==='string'&&action2.watchCheck.length>0,'watchCheck must persist after 3.8s review read');
+    await q('[data-va-waiting]').filter({hasText:/3\/3 天.*核查未通过/}).first().waitFor();
+    assert.doesNotMatch(await q('[data-va-waiting]').first().innerText(),/3\/5/);
+
+    // Case D: cancel during slow /review -> late response must never trigger a capture write
+    let releaseReview3;
+    const gate3=new Promise(r=>{releaseReview3=r;});
+    await page.route(u=>u.pathname==='/api/agent/v1/projects/3/review',async route=>{
+      await gate3;
+      await route.continue().catch(()=>{});
+    });
+    await page.goto(base+'/?edition=v2#projects/3');
+    await q('.vm-form textarea').fill(compound);
+    await q('.vm-form [type=submit]').click();
+    await q('.vc-review[open] [type=submit]').click();
+    await q('.vc-review[open] [type=submit]').filter({hasText:/正在核对复核条件/}).waitFor();
+    await q('.vc-review[open] [data-vc-close]').filter({hasText:'返回原文'}).click();
+    await page.waitForFunction(()=>!document.querySelector('.vc-review[open]'));
+    releaseReview3();
+    await new Promise(r=>setTimeout(r,600));
+    assert.equal(captureRequests.filter(r=>r.id==='3').length,0,'cancel during wait must emit 0 capture requests');
+    assert.equal(memories(3).length,0,'cancel during wait must persist 0 project_memory rows');
+    assert.equal(await q('.vm-form textarea').inputValue(),compound);
+
     await browser.close();browser=null;
     await new Promise(r=>setTimeout(r,1500));
     assert.equal(events(),0,'failed dedup must not emit a review event even with 3 paired days');
@@ -449,8 +503,8 @@ async function verifyReviewPlanBinding(executablePath){
     while(!events()&&Date.now()<deadline)await new Promise(r=>setTimeout(r,100));
     assert.equal(events(),1,'passing dedup after slow-network bind must emit exactly 1 review event');
     assert.deepEqual(errors,[],'reviewPlan regression must have zero page/server errors');
-    console.log('PASS P1.1 reviewPlan timeout retry, explicit note-only (0 events), and 2.9s slow-network bind (0 -> 1 event)');
-    return {timeoutRetainedText:true,noteOnlyEvents:0,slowBindEventsAfterPass:1};
+    console.log('PASS P1.1 reviewPlan timeout retry, explicit note-only (0 events), 3.8s edit-lock bind (0 -> 1 event), and cancel-during-wait (0 writes)');
+    return {timeoutRetainedText:true,noteOnlyEvents:0,slowBindEventsAfterPass:1,editLockedDuringWait:true,cancelWrites:0};
   }finally{
     await browser?.close();
     db?.close();

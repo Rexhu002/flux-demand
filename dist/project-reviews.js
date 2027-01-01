@@ -142,7 +142,9 @@ globalThis.ProjectReviews=(()=>{
         show();
         return p;
       },
-      abortLoad:()=>{if(loadCtrl)loadCtrl.abort();}
+      abortLoad:()=>{if(loadCtrl)loadCtrl.abort();},
+      setLocked:locked=>{toggle.disabled=Boolean(locked);},
+      toggleChecked:()=>toggle.checked
     };
   }
   // Event bodies are fetched only when the author opens that exact draft.

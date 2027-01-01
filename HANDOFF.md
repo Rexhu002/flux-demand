@@ -4,7 +4,7 @@
 
 **功能基线**　`4ce4b34a2a9f3491214eacaed439f8de3db9e909`。已包含 [#54](https://github.com/Rexhu002/flux-demand/pull/54) 合并提交 `2b254ae6bfe9f1e92853d1a9ceb4e305802080ed`（`ws.leadChecks` 与单路订正摘要 `recentChange`）及前期 #46–#49 联合候选。
 
-**补测与审查修复**　首轮候选 `70ebd63978c47a576ffce372cd3e295b7e79fe3f` 之后按云端 Codex 在 PR #57 提出的 5 项意见（2 项 P1 + 3 项 P2）在原分支 `agy/44-workspace-experience` 增量修复（未强推、未改写历史），补齐端到端回归并复跑全部检验，未合并或部署。
+**补测与审查修复**　首轮候选 `70ebd63978c47a576ffce372cd3e295b7e79fe3f` 之后按云端 Codex 在 PR #57 提出的 5 项意见完成修复（`2a6414a27c9a3f35aa8a4c86e0bf247ff9487d70`）；针对二轮联合复验新增的 1 项「等待复核条件期间未再次确认的编辑会自动写入」问题，继续在原分支 `agy/44-workspace-experience` 增量补修、补测并复跑回归（未强推、未改写历史），未合并或部署。
 
 ## 范围与依赖
 
@@ -13,7 +13,7 @@
 
 ## 本次变化
 
-- **慢网条件下复核提醒绑定、超时重试与显式仅记录（P1 · 1，`dist/project-reviews.js`、`dist/project-capture.js`）**：此前确认弹窗对 `/api/agent/v1/projects/<id>/review` 存在 1.5s `Promise.race` 早截断，慢网（如 2.9s）提交会漏挂 `reviewPlan`。现对需核对条件的复核（`requiresCheck`）改为受控 5s 读取并完整等待结果（非核对类仍保留 1.5s 边界）；支持 `AbortController` 取消与失败重试；超时或失败时保持确认弹窗开启与用户编辑文字，明确提示重试或点击「仅记录，不提醒」（显式写入 `reviewPlan: 'note'` / `watchSilent: true`）。保持 `.vr-plan` 内既有单个复选框 DOM 结构不变。
+- **慢网条件下复核提醒绑定、确认锁定、防取消迟到写入、超时重试与显式仅记录（P1 · 1，`dist/project-reviews.js`、`dist/project-capture.js`）**：此前确认弹窗对 `/api/agent/v1/projects/<id>/review` 存在 1.5s `Promise.race` 早截断，且等待期间未锁定编辑导致未再次确认的修改被直接写入。现对需核对条件的复核（`requiresCheck`）改为受控 5s 读取并完整等待结果（非核对类保留 1.5s 边界）；点击确认起即锁定正文、类型、分项勾选与提醒开关（`plan.setLocked`），并快照 `confirmedItems`、`confirmedToggle` 与单调 `submitSeq`——保留「返回原文 / 取消」与显式「仅记录，不提醒」按钮可用，超时/失败后自动解锁字段并保留原文，取消或内容发生外部变动时立即作废在途提交，迟到响应绝不写入。保持 `.vr-plan` 内既有单个复选框 DOM 结构不变。
 - **问题清单翻页与当前核对卡片解耦（P1 · 2，`dist/project-writer.js`）**：此前翻页回调依赖 `leadResult`，在 `waiting`（仅 1 路）或 `choose`（3 路候选待选）等 `leadResult === null` 状态下点击「继续读取下一页」会提前返回并卡在「正在读取下一页…」，且重绘可能重置 `<select>` 手选值。现拆分独立序号 `catalogSeq` 与独立槽位 `[data-we-lead-catalog-slot]` / `[data-we-lead-outcome]`，仅在翻页成功或可重试 `503` 时更新目录槽位（保留既有已读列表与 `<select>` 手选状态），`409` 版本冲突仍同时清空目录与旧对比结果并要求重读。
 - **实验背景条计划分流比例修正（P2 · 3，`dist/project-space.js`）**：改读 `knownArms(stage)` 的 `a.share`（原误读 `a.plannedShare`），正确展示 `计划 X%` / `计划未填`（覆盖 `0%`、不等分流与空值），并明确标注「计划分流不代表实际入组」「不等分流（计划比例不代表实际入组）」或「计划分流未知（不代表实际入组）」。
 - **已验证实验组名称映射与安全回退（P2 · 4，`dist/project-writer.js`）**：新增与 `server/experiment-sources.mjs` 同规则的 `deriveStageArms` 及 `verifiedArmMap`，严格校验 `segment`、`demandVersion`、`role` 与 `plannedPercent` 后方在 `armLabel`、`wsGroupName`、`wsRenderAnalysisCard`、`recentChangeHtml` 及 `weeklyDiffHtml`（另校验 `oldDraft.projectVersion === newReport.projectVersion`）展示真实组名（如 `策略 B 对比 基线`），不按数组下标或 SID 顺序猜测；历史快照、版本或计划分流不一致时安全回退为 `实验组 arm-2 对比 对照组 arm-1`。
@@ -26,14 +26,13 @@
 ## 影响与回退
 
 - 不改变数据库结构、服务端 API、实验计算口径（`dist/experiment-core.js`）、后台定时复核条件或权限模型；个人草稿与临时筛选严格按 `(公司, 账号, 项目, 分段)` 隔离，不会自动写回共享项目记忆或触发模型。
-- 单步回退本轮 5 项审查修复：`git checkout 70ebd63978c47a576ffce372cd3e295b7e79fe3f -- dist/project-reviews.js dist/project-capture.js dist/project-space.js dist/project-writer.js .github/qa/project-workspace-experience.cjs .github/qa/README.md HANDOFF.md`；完整回退至功能基线：`git checkout 4ce4b34a2a9f3491214eacaed439f8de3db9e909 -- dist/project-writer.js dist/project-space.js dist/project-space.css dist/project-attention.js dist/project-attention.css dist/project-reviews.js dist/project-capture.js dist/app.js dist/pool.js dist/member.js .github/qa/project-workspace-experience.cjs .github/qa/README.md HANDOFF.md`。
+- 单步回退本轮确认锁定修复：`git checkout 2a6414a27c9a3f35aa8a4c86e0bf247ff9487d70 -- dist/project-reviews.js dist/project-capture.js .github/qa/project-workspace-experience.cjs .github/qa/README.md HANDOFF.md`；完整回退至功能基线：`git checkout 4ce4b34a2a9f3491214eacaed439f8de3db9e909 -- dist/project-writer.js dist/project-space.js dist/project-space.css dist/project-attention.js dist/project-attention.css dist/project-reviews.js dist/project-capture.js dist/app.js dist/pool.js dist/member.js .github/qa/project-workspace-experience.cjs .github/qa/README.md HANDOFF.md`。
 
 ## 验证
 
 - 环境：Node.js `v24.24.0`，独立临时 SQLite `DATA_DIR`，回环地址自托管服务 + Playwright Google Chrome（拦截全部外部请求，仅用合成项目 `AD-2304「推荐卡排序」` 与临时合成实验）。
-- 三组联调演练与构建：`node tools/workspace-examples.mjs --check`、`node tools/project-rehearsal.mjs --workspace --check`、`node adapters/project/check.mjs --exchange`、`node tools/lead-comparison-sample.mjs --registered --worker --draft --check`、`node scripts/build-worker.mjs`、`node --check dist/server/index.js` 全部通过。
-- 浏览器全套走查：`node .github/qa/project-workspace-experience.cjs outputs/qa/audit-after` 全部通过（含原有跨页折返、首屏方案预览、10 题 `leadChecks`、周报订正对照、只读成员状态、四宽度/两档字号/四皮肤零溢出，以及本轮新增 5 项回归：P1·1 `>5s` 超时保留原文提示重试 + 显式「仅记录，不提醒」0 事件 + `2.9s` 慢网完整等待绑定 `watchCheck` 后 `0 → 1` 事件；P1·2 9 题 `waiting` 与 `choose` 态翻页 + `503` 重试保留 `<select>` 手选值；P2·3 `50/50`、`20/80`、`0/100`、`null/50` 计划分流标签；P2·4 倒序数组与 SID 下展示 `策略 B 对比 基线`、单次 `plannedPercent` 扰动回退 `实验组 arm-2 对比 对照组 arm-1`、跨版本 `scope_mismatch` 拦截；P2·5 来源登记提示去重仅出现 1 次）。`project-review.cjs`、`project-explorer.cjs`、`project-space.cjs`、`project-decision-review.cjs`、`project-bridge.cjs`、`screens.cjs` 全部通过。
-- 全量单元与产品回归：`node --test tools/handoff.test.mjs`（**5/5 通过**）、`node --test tests/*.test.mjs`（**1165/1165 通过**）、`node tests/frontend-db.mjs`、`node tests/gantt-today.cjs`、`git diff --check` 全部通过。
+- 构建与验证：`node scripts/build-worker.mjs`、`node --check dist/server/index.js`、`node --test tools/handoff.test.mjs`（**5/5 通过**）、`node --test tests/*.test.mjs`（**1165/1165 通过**）、`node tests/frontend-db.mjs`、`node tests/gantt-today.cjs`、`git diff --check` 全部通过。
+- 浏览器回归：`node .github/qa/project-workspace-experience.cjs outputs/qa/audit-after` 全部通过（含 `3.8s` 慢网确认期间锁定勾选/类型/正文/提醒开关并阻断键盘输入，同时断言 `capture` 请求正文、SQLite `project_memory` 与页面 `3/3 天` 提醒范围均为确认的 3 天；取消等待后放行迟到 `/review` 响应断言 0 次 `capture` 请求与 0 行持久化且原文保留；以及 `>5s` 超时解锁重试、显式「仅记录，不提醒」0 事件、去重通过后关页 `0 → 1` 事件、P1·2 翻页与 P2·3–5 全部回归）；`project-review.cjs`、`project-explorer.cjs`、`project-decision-review.cjs` 全部通过。
 
 ## 下一步
 
