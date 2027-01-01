@@ -69,6 +69,9 @@ globalThis.ProjectCapture=(()=>{
         sending=true;form.inert=true;send.textContent='保存中…';
         try{
           const items=selection();
+          plan.update(items);
+          await Promise.race([plan.ready?.()||Promise.resolve(),new Promise(r=>setTimeout(r,1500))]);
+          if(!active()||!dialog.open)return;
           const records=await store.save({op:'capture',parts:items,...plan.update(items),...(chat?{via:'chat'}:{})});
           if(records?.length!==items.length)throw Error('未收到完整回执，请重试。');
           result=records;dialog.close();

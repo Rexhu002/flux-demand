@@ -48,9 +48,13 @@ globalThis.ProjectWriter=(()=>{
       '<small>'+d.kind+' · v'+d.version+' · '+esc(savedDay(d.updated))+(d.archived?' · 已归档':'')+(getDraft(row,d.id)?' · 有草稿':'')+'</small>'+
       (!d.archived?'<small class="vw-ref-flag" data-vw-doc="'+esc(d.id)+'" hidden></small>':'')+'</span></a>';
   }
-  function recent(row){
-    return prd(row)+docs(row).filter(d=>!d.archived).slice(0,3).map(d=>item(row,d)).join('')+
-      (row.archived||workspaceState.access?.publicReadOnly?'':newLink(row));
+  function recent(row,withPreview=false){
+    const activeDocs=docs(row).filter(d=>!d.archived);
+    const previewTarget=withPreview?(activeDocs.find(d=>d.kind==='方案')||activeDocs[0]):null;
+    return prd(row)+activeDocs.slice(0,3).map(d=>item(row,d)+(d===previewTarget&&d.body?
+      '<details class="vw-inline-preview" data-vw-preview="'+esc(d.id)+'"><summary>预览正文要点 · v'+d.version+'</summary>'+
+      '<div class="vw-inline-body">'+ProjectDocs.markdown(d.body)+'</div></details>':''
+    )).join('')+(row.archived||workspaceState.access?.publicReadOnly?'':newLink(row));
   }
   function selected(row,id){
     const list=docs(row);
@@ -1029,7 +1033,7 @@ globalThis.ProjectWriter=(()=>{
     // Publish only a successful selection to the rest of the page. Keep
     // edits made while that request is in flight in the local form.
     let intent=wsSharedScopes.get(sKey)||{};
-    let dates=[],previewSeq=0,historySeq=0,leadSeq=0,leadResult=null,canSave=false;
+    let dates=[],previewSeq=0,historySeq=0,leadSeq=0,leadResult=null,leadCatalog=null,leadQuestion='',canSave=false;
     const lost=err=>err.status===401||err.status===403;
     const find=name=>body.querySelector('[data-we-'+name+']');
     const current=()=>!revoked&&box.isConnected&&sKey===wsScopeKey(row)&&ownerKey===ProjectSpace.userKey();
@@ -1054,7 +1058,7 @@ globalThis.ProjectWriter=(()=>{
     function clearRevoked(reason){
       revoked=true;analyzing=false;reqId++;weeklyRecheckSeq++;
       lastResult=null;pendingAppend=null;weeklyDraft=null;
-      historySeq++;leadSeq++;leadResult=null;prds=[];groupOptions=[];dates=[];intent={};
+      historySeq++;leadSeq++;leadResult=null;leadCatalog=null;leadQuestion='';prds=[];groupOptions=[];dates=[];intent={};
       wsSharedScopes.delete(sKey);wsCache=null;
       const msg=find('msg'),button=find('run');
       msg.dataset.tone='error';
@@ -1139,32 +1143,138 @@ globalThis.ProjectWriter=(()=>{
       return sel;
     }
     function clearLeads(){
-      leadSeq++;leadResult=null;
+      leadSeq++;leadResult=null;leadCatalog=null;leadQuestion='';
       const el=find('lead-panel');
       el.hidden=true;el.replaceChildren();
     }
     // Numbers and comparability come from the shared reader. Use the same
-    // text for the result, pinned weekly evidence and clipboard.
+    // facts for the result card, pinned weekly evidence and clipboard.
     function sourceName(s){
-      return [s.sourceLabel,s.provider,s.skill.id].filter(Boolean).join(' · ');
+      return [s?.sourceLabel,s?.provider,s?.skill?.id].filter(Boolean).join(' · ');
+    }
+    function armLabel(armId,r){
+      const hit=r?.arms?.find(a=>a?.id===armId)||groupOptions.find(g=>g?.id===armId);
+      const name=hit?.name||hit?.label;
+      return name&&name!==armId?name+'（'+armId+'）':String(armId||'');
+    }
+    function routeRoleLabel(code){
+      return code==='agent'?'Agent 查询':code==='code'?'固定代码':'';
+    }
+    function leadPctText(v){
+      return Number.isFinite(v)?(v>0?'+':'')+v.toFixed(2)+'%':'无基数';
+    }
+    function leadPctHtml(v){
+      if(!Number.isFinite(v))return '<span class="ws-flat">无基数</span>';
+      if(Math.abs(v)<1e-9)return '<span class="ws-flat">0.00%</span>';
+      const txt=(v>0?'+':'')+v.toFixed(2)+'%';
+      return v>0?'<span class="ws-up">↑ '+txt+'（成本上升 · 风险）</span>':
+        '<span class="ws-down">↓ '+txt+'（成本下降 · 正向）</span>';
+    }
+    function leadStateMeta(state){
+      return {
+        different:['两路有差异','ws-badge-manual'],
+        matched:['当期基础量一致','ws-badge-current'],
+        missing_base:['缺有效基数','ws-badge-changed'],
+        choose:['多来源待选','ws-badge-changed'],
+        waiting:['待另一路产出','ws-badge-waiting'],
+        needs_review:['需人工复核','ws-badge-manual'],
+        not_comparable:['范围/口径不可比','ws-badge-waiting']
+      }[state]||[String(state||'待核对'),'ws-badge-waiting'];
     }
     function leadText(r){
-      const pct=v=>Number.isFinite(v)?(v>0?'+':'')+v.toFixed(2)+'%':'无基数';
-      const lines=['两路有效线索核对 · '+(r.sources[0].question.label||r.questionId)];
-      r.sources.forEach((s,i)=>lines.push((i?'乙':'甲')+' · '+sourceName(s)+' · 数据截至 '+(s.dataThrough||'未知')));
+      const lines=['两路有效线索核对 · '+(r.sources[0]?.question?.label||r.questionId)];
+      r.sources.forEach((s,i)=>{
+        const role=routeRoleLabel(r.lineage?.check?.routes?.[i]);
+        lines.push((i?'乙':'甲')+' · '+sourceName(s)+(role?'（'+role+'）':'')+' · 数据截至 '+(s.dataThrough||'未知'));
+      });
       for(const [k,v] of [['原范围',r.original],['探索范围',r.exploration]]){
         if(!v)continue;
         lines.push(k+' · '+v.startDate+' 至 '+v.endDate+' · 配对 '+v.pairedDays+' 天'+
           (v.excludedDates.length?' · 排除 '+v.excludedDates.join('、'):'')+'。'+v.message);
-        for(const p of v.pairs)lines.push(p.treatment+' 对比 '+p.control+' · 有效 CPA 变化 · 甲 '+pct(p.leftPct)+' / 乙 '+pct(p.rightPct));
+        for(const p of v.pairs)lines.push(armLabel(p.treatment,r)+' 对比 '+armLabel(p.control,r)+' · 有效 CPA 变化 · 甲 '+leadPctText(p.leftPct)+' / 乙 '+leadPctText(p.rightPct));
       }
+      if(r.lineage?.check?.message)lines.push(r.lineage.check.message);
       lines.push(r.lineage.message,...(r.limitations||[]));
       return lines.join('\n');
     }
     function leadHtml(r){
-      const detail=v=>v?.changes.length?'<details><summary>'+esc(v===r.exploration?'探索范围':'原范围')+' · '+v.changes.length+' 处逐日差异</summary>'+
-        v.changes.map(d=>'<div>'+esc(d.date+' · '+d.armId+' · '+({valid:'有效线索',spend:'消耗',deep:'深转化'})[d.field]+'　甲 '+d.left+' / 乙 '+d.right)+'</div>').join('')+'</details>':'';
-      return '<div class="ws-result-box"><div class="ws-evidence-text">'+esc(leadText(r))+'</div>'+detail(r.exploration)+detail(r.original)+'</div>';
+      const [stateText,badgeCls]=leadStateMeta(r.state);
+      const qLabel=r.sources[0]?.question?.label||r.questionId||'有效线索';
+      const check=r.lineage?.check;
+      const sourcesHtml='<div class="ws-lead-sources">'+r.sources.map((s,i)=>{
+        const role=routeRoleLabel(check?.routes?.[i]);
+        return '<div class="ws-lead-source"><strong>'+(i?'来源乙':'来源甲')+(role?' · '+esc(role):'')+'</strong><div>'+
+          esc(sourceName(s))+'</div><small class="ws-status">数据截至 '+esc(s.dataThrough||'未知')+'</small></div>';
+      }).join('')+'</div>'+(check?.dataThrough?'<small class="ws-status">两侧共同较早水位：'+esc(check.dataThrough)+'</small>':'');
+      const scopeBlock=(k,v)=>{
+        if(!v)return '';
+        const head=k+' · '+v.startDate+' 至 '+v.endDate+' · 配对 '+v.pairedDays+' 天'+
+          (v.excludedDates.length?' · 排除 '+v.excludedDates.join('、'):'');
+        const pairs=v.pairs.map(p=>'<div class="ws-lead-pair"><span><strong>'+esc(armLabel(p.treatment,r))+'</strong> 对比 '+esc(armLabel(p.control,r))+' · 有效 CPA 变化</span>'+
+          '<span>甲 '+leadPctHtml(p.leftPct)+' / 乙 '+leadPctHtml(p.rightPct)+
+          (p.opposite?' <span class="ws-badge ws-badge-manual">方向相反</span>':'')+'</span></div>').join('');
+        const detail=v.changes.length?'<details class="ws-lead-days"><summary>'+esc(k)+' · '+v.changes.length+' 处逐日差异</summary>'+
+          v.changes.map(d=>'<div class="ws-lead-day">'+esc(d.date+' · '+armLabel(d.armId,r)+' · '+({valid:'有效线索',spend:'消耗',deep:'深转化'}[d.field]||d.field)+'　甲 '+d.left+' / 乙 '+d.right+(Number.isFinite(d.delta)?'（差 '+(d.delta>0?'+':'')+d.delta+'）':''))+'</div>').join('')+'</details>':'';
+        return '<div class="ws-lead-scope"><strong>'+esc(head)+'</strong>'+
+          '<small class="ws-status" data-tone="'+(v.state==='different'?'error':'')+'">'+esc(v.message)+'</small>'+pairs+detail+'</div>';
+      };
+      const notes=[check?.message,r.lineage?.message,...(r.limitations||[])].filter(Boolean);
+      return '<div class="ws-result-box ws-lead-card"><div class="ws-head"><strong>两路有效线索核对 · '+esc(qLabel)+'</strong>'+
+        '<div class="ws-row"><span class="ws-badge '+badgeCls+'">'+esc(stateText)+'</span>'+
+        '<span class="ws-badge ws-badge-waiting">上游独立性：未核实</span></div></div>'+
+        sourcesHtml+scopeBlock('原范围',r.original)+scopeBlock('探索范围',r.exploration)+
+        notes.map(t=>'<small class="ws-status">'+esc(t)+'</small>').join('')+'</div>';
+    }
+    function recentChangeHtml(item){
+      const rc=item?.recentChange;
+      if(!rc)return '';
+      if(rc.kind==='unavailable'){
+        const reasonMap={scope:'前次范围不同',coverage:'前次尚未出齐',missing_daily:'前次缺少逐日明细',quality:'前次质量待复核',method:'取数方法或登记已变更'};
+        return '<div class="ws-lead-recent" data-we-lead-recent><small class="ws-status">单路历史对照不可用：'+esc(rc.message||reasonMap[rc.reason]||'前后不可比')+'</small></div>';
+      }
+      const idx=rc.sourceIndex,src=item.sources?.[idx],role=routeRoleLabel(item.lineage?.check?.routes?.[idx]);
+      const side='来源'+(idx===1?'乙':'甲')+(src?'（'+sourceName(src)+(role?' · '+role:'')+'）':role?'（'+role+'）':'');
+      const kindText={aligned:'单路订正后两路转为一致',diverged:'单路更新后出现分歧',revised:'单路发生数值修订'}[rc.kind]||'单路发生数值更新';
+      const fc=rc.firstChange;
+      const fcText=fc?(fc.date+' · '+armLabel(fc.armId)+' · '+({valid:'有效线索',spend:'消耗',deep:'深转化'}[fc.field]||fc.field)+' '+fc.from+' → '+fc.to+(rc.changedValues>1?' 等共 '+rc.changedValues+' 处':'')):'';
+      const ep=rc.examplePair;
+      const epText=ep&&(Number.isFinite(ep.beforePct)||Number.isFinite(ep.afterPct))?
+        '该路有效 CPA 涨幅 '+leadPctText(ep.beforePct)+' → '+leadPctText(ep.afterPct):'';
+      return '<div class="ws-lead-recent" data-we-lead-recent><div><strong>'+esc(kindText)+'</strong> · '+
+        esc([side,fcText,epText].filter(Boolean).join(' · '))+'</div>'+
+        '<small class="ws-status">请人工复核引用过该路旧数值的判断或周报草稿，原记录不会自动改写。</small></div>';
+    }
+    function leadCatalogHtml(){
+      if(!leadCatalog)return '';
+      if(leadCatalog.conflictMsg){
+        return '<div class="ws-result-box ws-lead-catalog" data-we-lead-catalog><small class="ws-status" data-tone="error">'+
+          esc(leadCatalog.conflictMsg)+'</small><div class="ws-row"><button type="button" class="outline" data-we-lead-reload>重新读取问题清单</button></div></div>';
+      }
+      const {items,total,next}=leadCatalog;
+      const coverage='已读 '+items.length+' / 共 '+total+' 题'+(next?'（尚未读完全段，可继续翻页）':'（本段可见普通实验线索题已读完）');
+      const rowsHtml=items.length?'<div class="ws-lead-items">'+items.map(it=>{
+        const [stText,stCls]=leadStateMeta(it.state);
+        const qId=it.question.id,qLabel=it.question.label||qId,isActive=leadQuestion===qId;
+        const orig=it.original;
+        const summary=orig?
+          '原范围配对 '+orig.pairedDays+' 天 · '+(orig.changeCount?orig.changeCount+' 处逐日差异':'逐日基础量相符')+
+          (orig.oppositePairs?' · 方向相反':'')+(orig.firstChange?' · 首处差异 '+orig.firstChange.date:'')+
+          (orig.examplePair?' · 示例有效 CPA 甲 '+leadPctText(orig.examplePair.leftPct)+' / 乙 '+leadPctText(orig.examplePair.rightPct):''):
+          it.state==='waiting'?'已到 '+it.sourceCount+' 路 · 水位 '+(it.sources?.[0]?.dataThrough||'待产出'):
+          it.state==='choose'?'共 '+it.sourceCount+' 份候选来源，请手动任选两路核对（不按涨幅自动挑选）':
+          '共 '+it.sourceCount+' 路回执 · 需按原范围人工核对';
+        return '<div class="ws-lead-item" data-we-lead-item="'+esc(qId)+'" data-active="'+isActive+'">'+
+          '<div class="ws-lead-item-head"><div><strong>'+esc(qLabel)+'</strong> <small class="ws-status">('+esc(qId)+')</small></div>'+
+          '<div class="ws-row"><span class="ws-badge '+stCls+'">'+esc(stText)+'</span>'+
+          '<button type="button" class="'+(isActive?'primary':'outline')+'" data-we-lead-q="'+esc(qId)+'" aria-pressed="'+isActive+'">'+
+          (isActive?'当前核对本题':'按当前筛选核对本题')+'</button></div></div>'+
+          '<small class="ws-status">'+esc(summary)+'</small>'+recentChangeHtml(it)+'</div>';
+      }).join('')+'</div>':'<small class="ws-status">当前实验段暂无可见的普通实验逐日有效线索回执（未核对，不代表两路一致）。</small>';
+      const pager=next?'<div class="ws-row"><button type="button" class="outline" data-we-lead-more>继续读取下一页（第 '+next+' 页）</button><small class="ws-status">每页 8 题，翻页校验同一读端版本</small></div>':'';
+      return '<div class="ws-result-box ws-lead-catalog" data-we-lead-catalog><div class="ws-head"><strong>本段普通实验线索问题清单</strong>'+
+        '<small class="ws-status">'+esc(coverage)+'</small></div>'+
+        '<small class="ws-status">仅反映源回执原范围，不替代上方筛选后的实验表或周报；不同来源不能证明上游独立。</small>'+
+        rowsHtml+pager+'</div>';
     }
     function chooseSources(r){
       const options=new Map();
@@ -1174,33 +1284,113 @@ globalThis.ProjectWriter=(()=>{
         options.get(q).push(s);
       }
       return [...options.values()].filter(list=>list.length>1).map(list=>{
+        const qId=list[0].question.id;
         const select=i=>'<select aria-label="选择来源'+(i?'乙':'甲')+'">'+list.map((s,n)=>
           '<option value="'+esc(s.receipt)+'"'+(i===n?' selected':'')+'>'+esc(sourceName(s)+' · '+(s.dataThrough||'待产出'))+'</option>').join('')+'</select>';
-        return '<div class="ws-col"><strong>'+esc(list[0].question.label||list[0].question.id)+'</strong><div class="ws-row">'+select(0)+select(1)+
-          '<button type="button" class="outline" data-we-pair>核对选择</button></div></div>';
+        return '<div class="ws-col"><strong>'+esc(list[0].question.label||qId)+'</strong><div class="ws-row">'+select(0)+select(1)+
+          '<button type="button" class="outline" data-we-pair data-question="'+esc(qId)+'">核对选择</button></div></div>';
       }).join('');
     }
-    async function checkLeads(receipts){
+    function renderLeadOutcome(host,r,errMsg=''){
+      const catHtml=leadCatalogHtml();
+      if(errMsg){
+        host.innerHTML=catHtml+(catHtml?'<div class="ws-result-box"><small class="ws-status" data-tone="error">'+esc(errMsg)+'</small></div>':esc(errMsg));
+        return;
+      }
+      if(!r)return;
+      if(!r.original){
+        host.innerHTML=catHtml+'<div class="ws-result-box"><small class="ws-status">'+esc(r.message)+'</small>'+
+          (r.state==='choose'?chooseSources(r):r.sources.map(s=>'<small>'+esc(sourceName(s)+' · 数据截至 '+(s.dataThrough||'未知'))+'</small>').join(''))+'</div>';
+        return;
+      }
+      host.innerHTML=catHtml+leadHtml(r)+'<div class="ws-row"><button type="button" class="outline" data-we-quote-leads>连同两路依据写周报</button></div>';
+    }
+    async function checkLeads(opts={}){
       if(!lastResult||analyzing||!current())return;
+      const arg=Array.isArray(opts)?{receipts:opts}:(opts||{});
+      let {question,receipts,loadCatalog=false}=arg;
+      const explicit=Boolean(question||receipts);
       const report=lastResult,seq=++leadSeq,host=find('lead-panel');
       const valid=()=>current()&&seq===leadSeq&&lastResult===report;
       leadResult=null;host.hidden=false;host.textContent='正在读取两路依据…';
       try{
         const ws=await loadWorkspaceClient();
         if(!valid())return;
-        const r=await ws.compareLeads({report,receipts});
-        if(!valid())return;
-        if(!r.original){
-          host.innerHTML='<small class="ws-status">'+esc(r.message)+'</small>'+(r.state==='choose'?chooseSources(r):
-            r.sources.map(s=>'<small>'+esc(sourceName(s)+' · 数据截至 '+(s.dataThrough||'未知'))+'</small>').join(''));
-          return;
+        if(loadCatalog&&typeof ws.leadChecks==='function'){
+          try{
+            const cat=await ws.leadChecks({projectId:row.id,page:1});
+            if(!valid())return;
+            leadCatalog={items:[...cat.items],total:cat.total,page:cat.page,next:cat.next,revision:cat.revision};
+            if(!explicit&&cat.items.length){
+              const pick=cat.items.find(i=>i.state==='different')||cat.items.find(i=>i.state!=='matched')||cat.items[0];
+              question=pick.question.id;
+              if(pick.sources.length===2)receipts=pick.sources.map(s=>s.receipt);
+            }
+          }catch(catErr){
+            if(!valid())return;
+            if(lost(catErr)||catErr.status===404)return clearRevoked(catErr.message);
+            leadCatalog=null;
+          }
+        }else if(!explicit&&leadCatalog?.items){
+          const hitItem=leadCatalog.items.find(i=>i.question.id===leadQuestion);
+          if(hitItem){
+            question=hitItem.question.id;
+            if(hitItem.sources.length===2)receipts=hitItem.sources.map(s=>s.receipt);
+          }
         }
-        leadResult=r;
-        host.innerHTML=leadHtml(r)+'<div class="ws-row"><button type="button" class="outline" data-we-quote-leads>连同两路依据写周报</button></div>';
+        if(question){
+          leadQuestion=question;
+          if(!receipts&&leadCatalog?.items){
+            const hitItem=leadCatalog.items.find(i=>i.question.id===question);
+            if(hitItem?.sources?.length===2)receipts=hitItem.sources.map(s=>s.receipt);
+          }
+        }
+        let r;
+        try{
+          r=await ws.compareLeads({report,...(question?{question}:{}),...(receipts?{receipts}:{})});
+        }catch(firstErr){
+          if(!explicit&&(question||receipts)&&firstErr.code==='scope_mismatch'){
+            leadQuestion='';
+            r=await ws.compareLeads({report});
+          }else throw firstErr;
+        }
+        if(!valid())return;
+        leadQuestion=r.sources[0]?.question?.id||r.questionId||leadQuestion;
+        if(r.original)leadResult=r;
+        renderLeadOutcome(host,r);
       }catch(err){
         if(!valid())return;
-        if(lost(err))return clearRevoked(err.message);
-        host.textContent=err.status===409?'来源有变化，请重新核对。':err.message;
+        if(lost(err)||err.status===404)return clearRevoked(err.message);
+        if(err.status===409&&leadCatalog){
+          leadCatalog={conflictMsg:'来源或回执已变化（409），已丢弃旧数字，请重新读取问题清单。'};
+          host.innerHTML=leadCatalogHtml();
+          return;
+        }
+        renderLeadOutcome(host,null,err.status===409?'来源有变化，请重新核对。':err.message);
+      }
+    }
+    async function loadMoreLeadChecks(){
+      if(!leadCatalog?.next||!lastResult||analyzing||!current())return;
+      const report=lastResult,seq=++leadSeq,host=find('lead-panel'),moreBtn=find('lead-more');
+      const valid=()=>current()&&seq===leadSeq&&lastResult===report;
+      if(moreBtn){moreBtn.disabled=true;moreBtn.textContent='正在读取下一页…';}
+      try{
+        const ws=await loadWorkspaceClient();
+        if(!valid())return;
+        const nextCat=await ws.leadChecks({projectId:row.id,page:leadCatalog.next,revision:leadCatalog.revision});
+        if(!valid())return;
+        leadCatalog={items:[...leadCatalog.items,...nextCat.items],total:nextCat.total,page:nextCat.page,next:nextCat.next,revision:nextCat.revision};
+        renderLeadOutcome(host,leadResult);
+      }catch(err){
+        if(!valid())return;
+        if(lost(err)||err.status===404)return clearRevoked(err.message);
+        leadResult=null;
+        if(err.status===409){
+          leadCatalog={conflictMsg:'翻页期间线索回执已变化（409），已丢弃旧批次数字，请重新读取第 1 页。'};
+          host.innerHTML=leadCatalogHtml();
+          return;
+        }
+        renderLeadOutcome(host,null,err.message);
       }
     }
     function draftOf(report,note='',comparison=null){
@@ -1210,6 +1400,34 @@ globalThis.ProjectWriter=(()=>{
     function changeLabel(old,latest){
       const cutoff=a=>(a.defaultAnalysis?.coverage||a.coverage)?.period?.through;
       return cutoff(latest)>cutoff(old)?'同口径有新数据':'上游数据已订正';
+    }
+    function weeklyDiffHtml(oldBlock,newBlock){
+      if(!oldBlock||!newBlock)return '';
+      const oldCov=oldBlock.selectedCoverage||oldBlock.coverage||{};
+      const newCov=newBlock.selectedCoverage||newBlock.coverage||{};
+      const method=newCov.method||oldCov.method||'ordinary';
+      const metric=newCov.analysisMetric||newCov.metric||oldCov.analysisMetric||oldCov.metric||'cost';
+      const opts=newBlock.defaultAnalysis?.groupOptions||newBlock.groupOptions||oldBlock.defaultAnalysis?.groupOptions||oldBlock.groupOptions||groupOptions;
+      const oldComps=oldBlock.summary?.comparisons||[],newComps=newBlock.summary?.comparisons||[];
+      const oldDv=String(oldBlock.dataVersion||'').slice(0,8),newDv=String(newBlock.dataVersion||'').slice(0,8);
+      const rangeNote=[
+        newCov.period?newCov.period.start+' 至 '+newCov.period.through:'',
+        oldCov.pairedDays!=null&&newCov.pairedDays!=null?(oldCov.pairedDays===newCov.pairedDays?'配对 '+newCov.pairedDays+' 天':'配对 '+oldCov.pairedDays+' 天 → '+newCov.pairedDays+' 天'):''
+      ].filter(Boolean).join(' · ');
+      const rows=newComps.map(c=>{
+        const prev=oldComps.find(x=>x.control===c.control&&x.treatment===c.treatment);
+        const label=c.group||c.name||(wsGroupName(opts,'treatment',c.treatment)+' 对比 '+wsGroupName(opts,'control',c.control));
+        if(method==='did'){
+          return '<div class="ws-weekly-diff-row"><strong>'+esc(label)+'</strong><span>净变化 '+
+            esc(wsFormatVal(prev?.effect,metric))+'（'+(prev?wsFormatDelta(prev.relative,metric,'%'):'—')+'） → '+
+            esc(wsFormatVal(c.effect,metric))+'（'+wsFormatDelta(c.relative,metric,'%')+'）</span></div>';
+        }
+        return '<div class="ws-weekly-diff-row"><strong>'+esc(label)+'</strong><span>'+
+          esc(wsFormatVal(prev?.controlValue,metric)+' / '+wsFormatVal(prev?.treatmentValue,metric))+'（'+(prev?wsFormatDelta(prev.relative,metric,'%'):'—')+'） → '+
+          esc(wsFormatVal(c.controlValue,metric)+' / '+wsFormatVal(c.treatmentValue,metric))+'（'+wsFormatDelta(c.relative,metric,'%')+'）</span></div>';
+      }).join('');
+      return '<div class="ws-weekly-diff" data-we-weekly-diff><strong>前后变化对照（数据版 '+esc(oldDv)+' → '+esc(newDv)+'）</strong>'+
+        (rangeNote?'<small class="ws-status">'+esc(rangeNote)+'</small>':'')+rows+'</div>';
     }
     function renderWeeklyDraft(notice='',warning=false){
       const host=find('weekly'),d=weeklyDraft;
@@ -1221,12 +1439,13 @@ globalThis.ProjectWriter=(()=>{
         '<small class="ws-status" data-we-weekly-status role="status" data-tone="'+(warning?'error':'')+'">'+esc(notice)+'</small>'+
         '<pre class="ws-prompt">'+esc(d.markdown)+'</pre>'+
         (d.comparison?leadHtml(d.comparison):d.leadGap?'<small class="ws-status" data-tone="error">'+esc(d.leadGap)+'</small>':'')+
-        (d.pendingUpdate?'<details><summary>对照最新结果 · '+esc(d.pendingUpdate.analysis.dataVersion.slice(0,8))+'</summary>'+
+        (d.pendingUpdate?weeklyDiffHtml(d.analysis,d.pendingUpdate.analysis)+'<details><summary>对照最新结果 · '+esc(d.pendingUpdate.analysis.dataVersion.slice(0,8))+'</summary>'+
           '<div class="ws-prompt ws-evidence-text">'+esc(d.pendingUpdate.markdown)+'</div></details>':'')+
         '<label><small>手写补充（选填，更新引用时保留）</small><textarea maxlength="12000" data-we-weekly-note placeholder="写下你的判断或下一步…">'+esc(d.note)+'</textarea></label>'+
         '<div class="ws-row"><button type="button" class="primary" data-we-weekly-save>'+(d.saved?'保存补充':'保存到我的草稿')+'</button>'+
         '<button type="button" class="outline" data-we-weekly-recheck>核对上游是否订正</button>'+
-        (d.pendingUpdate?'<button type="button" class="primary" data-we-weekly-apply>更新引用并保留手写补充</button>':'')+
+        (d.pendingUpdate?'<button type="button" class="primary" data-we-weekly-apply>更新引用并保留手写补充</button>'+
+          '<button type="button" class="outline" data-we-weekly-dismiss>暂不更新（保留原稿）</button>':'')+
         '<button type="button" class="outline" data-we-weekly-copy>复制周报片段</button></div>';
       setDraftButtons();
     }
@@ -1240,6 +1459,7 @@ globalThis.ProjectWriter=(()=>{
       find('weekly-recheck').disabled=busy;
       find('weekly-copy').disabled=busy||!!d.leadGap;
       if(find('weekly-apply'))find('weekly-apply').disabled=busy;
+      if(find('weekly-dismiss'))find('weekly-dismiss').disabled=busy;
     }
     async function saveWeekly(){
       const d=weeklyDraft;
@@ -1506,11 +1726,14 @@ globalThis.ProjectWriter=(()=>{
       if(hit('page'))return listDrafts(Number(hit('page').dataset.wePage));
       if(hit('open'))return openDraft(hit('open').dataset.weOpen);
       if(hit('weekly-save'))return saveWeekly();
-      if(hit('leads'))return checkLeads();
+      if(hit('leads')||hit('lead-reload'))return checkLeads({loadCatalog:true});
+      if(hit('lead-more'))return loadMoreLeadChecks();
+      if(hit('lead-q'))return checkLeads({question:hit('lead-q').dataset.weLeadQ});
       if(hit('pair')){
-        const receipts=[...hit('pair').parentElement.querySelectorAll('select')].map(s=>s.value);
+        const pairBtn=hit('pair');
+        const receipts=[...pairBtn.parentElement.querySelectorAll('select')].map(s=>s.value);
         if(receipts[0]===receipts[1])return toast('请选择两个不同来源的结果。');
-        return checkLeads(receipts);
+        return checkLeads({question:pairBtn.dataset.question||undefined,receipts});
       }
       if(hit('quote-leads')&&leadResult)return handleChatCommand('写周报',leadResult);
       if(e.target.closest?.('[data-we-chat-send]')){
@@ -1564,7 +1787,13 @@ globalThis.ProjectWriter=(()=>{
           if(!valid())return;
           const fresh=await ws.analyzeExperiment({projectId:row.id,selection:d.selection});
           if(!valid())return;
-          if(d.leadReceipts)await verifyLeads(ws,d);
+          if(d.leadReceipts){
+            try{await verifyLeads(ws,d);}
+            catch(leadErr){
+              if(!valid())return;
+              if(lost(leadErr)||leadErr.status===404)return clearRevoked(leadErr.message);
+            }
+          }
           if(!valid())return;
           const a=fresh.analysis,c=a.selectedCoverage||a.coverage;
           if(!d.scopeVersion||d.scopeVersion!==fresh.scopeVersion){
@@ -1574,6 +1803,8 @@ globalThis.ProjectWriter=(()=>{
           }else if(a.dataVersion!==d.dataVersion){
             d.pendingUpdate=fresh;
             renderWeeklyDraft(changeLabel(d.analysis,a)+'，原稿和补充已保留。请对照最新结果再更新引用。',true);
+          }else if(d.leadGap){
+            renderWeeklyDraft('实验数据版本未变；'+d.leadGap,true);
           }else{
             renderWeeklyDraft('核对完成，周报引用与当前实验数据版本一致。');
           }
@@ -1585,6 +1816,14 @@ globalThis.ProjectWriter=(()=>{
           d.checking=false;
           if(valid())setDraftButtons();
         }
+        return;
+      }
+      if(hit('weekly-dismiss')){
+        const d=weeklyDraft;
+        if(!d||d.saving||d.checking)return;
+        weeklyRecheckSeq++;
+        d.pendingUpdate=null;
+        renderWeeklyDraft('已保留当前原稿和手写补充，未更新引用。');
         return;
       }
       if(hit('weekly-apply')){

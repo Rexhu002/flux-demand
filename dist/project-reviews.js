@@ -58,7 +58,7 @@ globalThis.ProjectReviews=(()=>{
       el.hidden=!value;
       el.textContent=value||'';
     };
-    let reading=false,data,failed=false,items=[];
+    let reading=false,data,failed=false,items=[],pendingLoad=null;
     const words=list=>list.filter(Boolean).join(' · ');
     function show(){
       if(!live())return;
@@ -69,7 +69,7 @@ globalThis.ProjectReviews=(()=>{
       if(!reading&&!data&&!failed){
         reading=true;
         const load=demoMode?ProjectWriter.readSnapshot(row).then(coverage=>({coverage})):inspect(row,signal);
-        load.then(value=>{data=value;failed=!data;},()=>{failed=true;}).finally(()=>{reading=false;show();});
+        pendingLoad=load.then(value=>{data=value;failed=!data;},()=>{failed=true;}).finally(()=>{reading=false;pendingLoad=null;show();});
       }
       const c=data?.coverage,rule=rules[0],offer=rules.length===1&&ProjectFocus.canVerify(rule)&&data?.availableCheck;
       const postOnly=rules.some(r=>r.postOnly);
@@ -100,7 +100,7 @@ globalThis.ProjectReviews=(()=>{
       if(enabled&&!recording&&offer)return {reviewPlan:offer.binding};
       return recording||declined||qualified?{reviewPlan:'note'}:undefined;
     }
-    return {update(entries){items=entries;return show();}};
+    return {update(entries){items=entries;return show();},ready:()=>pendingLoad||Promise.resolve()};
   }
   // Event bodies are fetched only when the author opens that exact draft.
   // The queue and directory never aggregate or cache private measurements.

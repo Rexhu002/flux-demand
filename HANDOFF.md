@@ -1,3 +1,42 @@
+# #44 全站前端审计与体验优化 · 两路线索问题清单与周报订正修复
+
+**交接点**　2027-01-01 · 分支 `agy/44-workspace-experience`。按[前端审计与体验优化任务书](docs/design/agy-workspace-audit.md)及 [#44 开工登记](https://github.com/Rexhu002/flux-demand/issues/44#issuecomment-8282927380)，由 AGY 完成全站三角色/四宽度/两档字号/四套皮肤审计、AD-2304 五项工作流优化、同源 `ws.leadChecks` 接入与 Playwright 复验，提交前端开发 PR（Refs #44），未合并或部署。
+
+**功能基线**　`4ce4b34a2a9f3491214eacaed439f8de3db9e909`。已包含 [#54](https://github.com/Rexhu002/flux-demand/pull/54) 合并提交 `2b254ae6bfe9f1e92853d1a9ceb4e305802080ed`（`ws.leadChecks` 与单路订正摘要 `recentChange`）及前期 #46–#49 联合候选。
+
+## 范围与依赖
+
+- 修改文件仅限前端与浏览器走查脚本：`dist/project-writer.js`、`dist/project-space.js`、`dist/project-space.css`、`dist/project-attention.js`、`dist/project-attention.css`、`dist/project-reviews.js`、`dist/project-capture.js`、`dist/app.js`、`dist/pool.js`、`dist/member.js`、`.github/qa/project-workspace-experience.cjs`、`.github/qa/README.md` 及本文件 `HANDOFF.md`。
+- 未修改 `server/`、`drizzle/`、`adapters/`、`dist/experiment-core.js`、`.dockerignore`、`scripts/release-files.mjs`，保持 `dist/index.html` 脚本加载顺序不变。浏览器仅使用同源登录会话，不携带应用/服务令牌，不请求 `withIndex`、`exchange=1` 或 `span` 等自托管扫描参数。
+
+## 本次变化
+
+- **修复挂两路线索的个人周报在上游订正后无法预览更新（P0，`dist/project-writer.js`、`dist/project-space.css`）**：此前保存带 `leadReceipts` 的个人周报后，若上游实验数据发生订正（`projectVersion` / `dataVersion` 变更），点击「核对上游是否订正」在 `verifyLeads` 因旧项目版本抛出 `scope_mismatch` / `409` 时直接中断，导致 `pendingUpdate` 与「更新引用并保留手写补充」按钮无法渲染。现对非鉴权（非 401/403/404）的旧回执失效单独记录 `leadGap` 并继续核对最新实验分析，新增结构化**前后变化对照摘要**（数据版、统计范围与配对天数、各组对照/实验数值及涨幅前后对比）与「暂不更新（保留原稿）」按钮；确认更新时完整保留本人手写补充并明示已失效的两路依据未自动带入。
+- **接入 #54 同源 `ws.leadChecks` 问题清单与结构化两路线索对比（P1，`dist/project-writer.js`、`dist/project-space.css`）**：点击「核对两路有效线索」按需读取本段普通实验线索问题清单（每页 8 题，展示 `已读 X / 共 Y 题` 与翻页按钮，明示仅反映源回执原范围、不替代当前筛选报告）；支持展示 `different / matched / choose / waiting / missing_base / needs_review / not_comparable` 状态及 `recentChange` 单路上游订正提示（定位发生变动的来源、日期、组别、字段前后值与有效 CPA 涨幅变化）；`choose` 多来源题提供双下拉手动选择且拒绝同源对比（不按涨幅自动挑选）；翻页或核对遇 `409` 立即丢弃旧批次数字并提供一键重读；旧服务不支持 `leadChecks` 时平滑回退 `ws.compareLeads({report})` 且绝不误报一致。`leadHtml` 映射实验组名称，补充涨红跌绿 + 箭头 + 有效 CPA「成本下降 · 正向 / 成本上升 · 风险」标签（`null` 显示「无基数」）、可选 `lineage.check`（`Agent 查询` / `固定代码` 路径角色与共同较早水位）及「上游独立性：未核实」标识。
+- **项目概览首屏信息密度、内联方案预览与实验页背景条（P1，`dist/project-space.js`、`dist/project-writer.js`、`dist/project-attention.js`、`dist/project-space.css`、`dist/project-attention.css`）**：项目头部 `.v-meta` 并列展示排期/观察期；概览页内联复核提醒在折叠态直接展示 1 行「同次决定 + 复核约定」摘要（保持 `aria-expanded="false"` 与点击记录规则不变）；右栏将「项目文档」提至「项目概述」上方（`1360×850` 首屏 `top=641px`，无需滚动即可见方案标题与版本）并新增零额外请求的「预览正文要点」内联折叠面板；「实验与分析」页新增零额外请求的分组/SID/计划份额与原生方案快捷背景条及「联动筛选与周报」一键展开聚焦按钮（保持 `<details data-ws-explorer>` 默认折叠）。
+- **跨页折返滚动/焦点恢复、弹窗焦点还原、分项快提防丢与只读成员状态修正（P1/P2，`dist/pool.js`、`dist/app.js`、`dist/project-space.js`、`dist/project-reviews.js`、`dist/project-capture.js`、`dist/member.js`）**：全局概览实验详情面板新增「进入项目空间」直达按钮；从全局概览（`#home`）或需求池（`#demands`）进入项目后，面包屑提供按钮式「返回全局概览 / 返回需求池」（保持 `.v-crumb a` 唯一匹配不变），返回或浏览器后退自动恢复原筛选、滚动位置与触发控件焦点；`#detail` 弹窗关闭时还原触发按钮键盘焦点；分项记录确认弹窗在提交时等待在途复核范围检查（上限 1.5s），防止极快点击漏挂 `reviewPlan`；获分配只读成员需求列表在未预载完整实验读数但存在 `latestDay` 时准确显示「工作区最近出数 YYYY-MM-DD」，消除「等待完整日数据」误导。
+
+## 影响与回退
+
+- 不改变数据库结构、服务端 API、实验计算口径（`dist/experiment-core.js`）、后台定时复核条件或权限模型；个人草稿与临时筛选严格按 `(公司, 账号, 项目, 分段)` 隔离，不会自动写回共享项目记忆或触发模型。
+- 单步回退命令：`git checkout 4ce4b34a2a9f3491214eacaed439f8de3db9e909 -- dist/project-writer.js dist/project-space.js dist/project-space.css dist/project-attention.js dist/project-attention.css dist/project-reviews.js dist/project-capture.js dist/app.js dist/pool.js dist/member.js .github/qa/project-workspace-experience.cjs .github/qa/README.md HANDOFF.md`。
+
+## 验证
+
+- 环境：Node.js `v24.24.0`，独立临时 SQLite `DATA_DIR`，回环地址自托管服务 + Playwright Google Chrome（拦截全部外部请求，仅用合成项目 `AD-2304「推荐卡排序」` 与内置样例）。
+- 三组联调演练与构建：`node tools/workspace-examples.mjs --check`、`node tools/project-rehearsal.mjs --workspace --check`、`node adapters/project/check.mjs --exchange`、`node tools/lead-comparison-sample.mjs --registered --worker --draft --check`、`node scripts/build-worker.mjs`、`node --check dist/server/index.js` 全部通过。
+- 浏览器全套走查：`node .github/qa/project-workspace-experience.cjs outputs/qa/audit-after`（覆盖跨页滚动/焦点折返、首屏方案内联预览、10 题跨页 `leadChecks` + `choose` + `recentChange` + 409 重读、挂两路线索周报订正前后对照与保留手写补充、只读成员状态、`1360/1024/390/320` px、`125%/200%` 根字号、四套皮肤 `classic/bay/iris/amber` 零横溢与零违规请求）、`project-explorer.cjs`、`project-space.cjs`、`project-decision-review.cjs`、`project-bridge.cjs`、`screens.cjs` 全部通过。
+- 全量单元与产品回归：`node --test tools/handoff.test.mjs`、`node --test tests/*.test.mjs`（**1165/1165 通过**）、`node tests/frontend-db.mjs`、`node tests/gantt-today.cjs`、`git diff --check` 全部通过。
+
+## 下一步
+
+- 未验证范围：真实移动设备触控与软键盘视口、真实读屏软件（VoiceOver / NVDA）、公司内网 SSO / 网关模型与如流线上回调、上游两条取数链路在生产数仓中的物理独立性。
+- 交付前端开发 PR（`Refs #44`）供审查与同一候选 SHA 下的前后端联合复验。
+
+---
+
+## 以下为前期 #44 联合候选交接
+
 # #44 项目实验联动与个人周报 · 联合候选
 
 **交接点**　2026-12-29 · `codex/44-workspace-integration-fixes`。根据[本轮认领](https://github.com/Rexhu002/flux-demand/issues/44#issuecomment-8176377937)，由云端 Codex 接续 AGY 的页面做三项修复和联调。原前端分支保持不变，交付待审查的开发版本。

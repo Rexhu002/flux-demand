@@ -46,6 +46,7 @@
 .va-inline .va-foot{display:none}
 .va-open .va-bar{margin-bottom:8px}
 .va-inline.va-idle{border:none;background:none;padding:0}
+#project-space .va-inline-context{display:block;margin-top:3px;color:var(--subtle);font-size:.82rem;line-height:1.45;overflow-wrap:anywhere}
 @media(max-width:1100px){
   .va-board .va-lines article{grid-template-columns:minmax(0,1fr) auto;gap:7px 14px}
   .va-project{grid-column:1/-1}

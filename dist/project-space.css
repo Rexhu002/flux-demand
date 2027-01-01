@@ -898,7 +898,37 @@ main .intro[hidden],#project-space[hidden],#project-space [hidden]{display:none!
 #project-space [data-we-history-list] .v-link{white-space:normal;text-align:left;overflow-wrap:anywhere}
 #project-space [data-we-lead-panel] select{max-width:100%;min-width:0}
 #project-space .ws-weekly-box{padding:12px 14px;border-radius:10px;border:1px solid var(--vline);background:color-mix(in srgb,var(--leaf) 14%,var(--surface));display:grid;gap:8px;min-width:0}
+#project-space .v-columns{gap:14px}
+#project-space .v-columns>.v-stack{gap:13px}
+#project-space .v-columns .v-card:not(.v-priority){padding:16px 18px}
+#project-space .v-columns .v-card>.v-line:first-child{margin-bottom:10px}
+#project-space .v-origin-back{font-size:.84rem;padding:2px 6px;border-radius:6px;background:color-mix(in srgb,var(--leaf) 50%,var(--surface))}
+#project-space .v-exp-context{display:flex;align-items:center;justify-content:space-between;gap:6px 14px;flex-wrap:wrap;margin-top:10px;padding:8px 12px;border-radius:9px;background:color-mix(in srgb,var(--leaf) 34%,var(--surface));border:1px solid color-mix(in srgb,var(--forest) 16%,var(--vline));min-width:0}
+#project-space .v-exp-arms{color:var(--ink);font-size:.83rem;line-height:1.5;overflow-wrap:anywhere}
+#project-space .vw-inline-preview{margin:2px 4px 8px;border:1px solid var(--vline);border-radius:8px;background:color-mix(in srgb,var(--canvas) 55%,var(--surface));min-width:0}
+#project-space .vw-inline-preview>summary{cursor:pointer;padding:5px 10px;font-size:.81rem;font-weight:560;color:var(--forest);user-select:none}
+#project-space .vw-inline-body{padding:8px 12px 10px;border-top:1px solid var(--vline);max-height:220px;overflow:auto;font-size:.86rem;line-height:1.65;overflow-wrap:anywhere}
+#project-space .vw-inline-body :is(h1,h2,h3,h4){font-size:.92rem;font-weight:650;margin:8px 0 4px}
+#project-space .vw-inline-body :is(p,ul,ol,blockquote){margin:4px 0}
+#project-space .vw-inline-body :is(ul,ol){padding-left:18px}
+#project-space .ws-lead-catalog,#project-space .ws-lead-card{overflow-x:hidden;overflow-wrap:anywhere}
+#project-space .ws-lead-items{display:grid;gap:8px;min-width:0}
+#project-space .ws-lead-item{display:grid;gap:5px;padding:9px 11px;border-radius:9px;border:1px solid var(--vline);background:color-mix(in srgb,var(--canvas) 45%,var(--surface));min-width:0}
+#project-space .ws-lead-item[data-active="true"]{border-color:color-mix(in srgb,var(--forest) 45%,var(--vline));background:color-mix(in srgb,var(--leaf) 32%,var(--surface))}
+#project-space .ws-lead-item-head{display:flex;align-items:center;justify-content:space-between;gap:6px 10px;flex-wrap:wrap;min-width:0}
+#project-space .ws-lead-recent{padding:6px 9px;border-radius:7px;border-left:3px solid var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--surface));font-size:.82rem;line-height:1.5;display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}
+#project-space .ws-lead-sources{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:6px 10px;min-width:0}
+#project-space .ws-lead-source{padding:7px 9px;border-radius:8px;border:1px solid var(--vline);background:color-mix(in srgb,var(--canvas) 50%,var(--surface));font-size:.82rem;line-height:1.45;min-width:0;overflow-wrap:anywhere}
+#project-space .ws-lead-scope{display:grid;gap:6px;padding:9px 10px;border-radius:8px;border:1px solid var(--vline);background:color-mix(in srgb,var(--leaf) 14%,var(--surface));min-width:0;overflow-wrap:anywhere}
+#project-space .ws-lead-pair{display:flex;align-items:baseline;justify-content:space-between;gap:4px 10px;flex-wrap:wrap;font-size:.84rem;line-height:1.5;padding-top:4px;border-top:1px dashed var(--vline);min-width:0;overflow-wrap:anywhere}
+#project-space .ws-lead-days{font-size:.82rem;line-height:1.55;min-width:0}
+#project-space .ws-lead-days>summary{cursor:pointer;color:var(--forest);font-weight:560}
+#project-space .ws-lead-day{padding:3px 0;border-bottom:1px dotted var(--vline);overflow-wrap:anywhere}
+#project-space .ws-lead-day:last-child{border-bottom:0}
+#project-space .ws-weekly-diff{display:grid;gap:5px;padding:9px 11px;border-radius:8px;border:1px solid color-mix(in srgb,var(--accent) 35%,var(--vline));background:color-mix(in srgb,var(--accent) 9%,var(--surface));font-size:.83rem;line-height:1.5;min-width:0;overflow-wrap:anywhere}
+#project-space .ws-weekly-diff-row{display:flex;align-items:baseline;justify-content:space-between;gap:4px 10px;flex-wrap:wrap;padding-top:4px;border-top:1px dashed color-mix(in srgb,var(--vline) 85%,transparent);min-width:0}
 @media (max-width:640px){
   #project-space .ws-panel{padding:12px}
   #project-space .ws-row>button{flex:1 1 auto;white-space:normal}
+  #project-space .v-columns .v-card:not(.v-priority){padding:14px}
 }
