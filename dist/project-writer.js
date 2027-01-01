@@ -605,6 +605,7 @@ globalThis.ProjectWriter=(()=>{
     const list=Array.isArray(options)?options:[];
     const hit=list.find(g=>g&&(g.role===role||!g.role)&&Number(g.index)===Number(index));
     if(hit&&(hit.name||hit.label))return hit.name||hit.label;
+    if(hit?.id)return (role==='control'?'对照组 ':'实验组 ')+hit.id;
     return (role==='control'?'对照组':'实验组')+(index!=null?' '+index:'');
   }
   function wsStateLabel(state){
@@ -627,7 +628,9 @@ globalThis.ProjectWriter=(()=>{
     const cov=block.coverage||block.selectedCoverage||{};
     const method=cov.method||'ordinary';
     const metric=cov.analysisMetric||cov.metric||'cost';
-    const opts=Array.isArray(block.groupOptions)&&block.groupOptions.length?block.groupOptions:groupOptions;
+    const rawOpts=Array.isArray(block.groupOptions)&&block.groupOptions.length?block.groupOptions:groupOptions;
+    const nameById=new Map((Array.isArray(groupOptions)?groupOptions:[]).filter(g=>g?.id&&(g.name||g.label)).map(g=>[g.id,g.name||g.label]));
+    const opts=rawOpts.map(g=>!(g.name||g.label)&&nameById.get(g.id)?{...g,name:nameById.get(g.id)}:g);
     const comps=block.summary?.comparisons||[];
     const caveats=block.caveats||block.summary?.caveats||[];
     const gaps=Array.isArray(cov.gaps)?cov.gaps:[];
@@ -1033,7 +1036,7 @@ globalThis.ProjectWriter=(()=>{
     // Publish only a successful selection to the rest of the page. Keep
     // edits made while that request is in flight in the local form.
     let intent=wsSharedScopes.get(sKey)||{};
-    let dates=[],previewSeq=0,historySeq=0,leadSeq=0,leadResult=null,leadCatalog=null,leadQuestion='',canSave=false;
+    let dates=[],previewSeq=0,historySeq=0,leadSeq=0,catalogSeq=0,leadResult=null,leadCatalog=null,leadQuestion='',canSave=false;
     const lost=err=>err.status===401||err.status===403;
     const find=name=>body.querySelector('[data-we-'+name+']');
     const current=()=>!revoked&&box.isConnected&&sKey===wsScopeKey(row)&&ownerKey===ProjectSpace.userKey();
@@ -1058,7 +1061,7 @@ globalThis.ProjectWriter=(()=>{
     function clearRevoked(reason){
       revoked=true;analyzing=false;reqId++;weeklyRecheckSeq++;
       lastResult=null;pendingAppend=null;weeklyDraft=null;
-      historySeq++;leadSeq++;leadResult=null;leadCatalog=null;leadQuestion='';prds=[];groupOptions=[];dates=[];intent={};
+      historySeq++;leadSeq++;catalogSeq++;leadResult=null;leadCatalog=null;leadQuestion='';prds=[];groupOptions=[];dates=[];intent={};
       wsSharedScopes.delete(sKey);wsCache=null;
       const msg=find('msg'),button=find('run');
       msg.dataset.tone='error';
@@ -1143,19 +1146,66 @@ globalThis.ProjectWriter=(()=>{
       return sel;
     }
     function clearLeads(){
-      leadSeq++;leadResult=null;leadCatalog=null;leadQuestion='';
+      leadSeq++;catalogSeq++;leadResult=null;leadCatalog=null;leadQuestion='';
       const el=find('lead-panel');
       el.hidden=true;el.replaceChildren();
+    }
+    // Derive canonical arm-N slots identically to server/experiment-sources.mjs
+    // so human arm names only appear when segment, version, role, and share match.
+    function deriveStageArms(st){
+      const configured=st?.experimentArms;
+      if(!Array.isArray(configured)||configured.length<2)return null;
+      const seen=new Set(),arms=[];
+      for(const arm of configured){
+        if(!['control','treatment'].includes(arm?.role)||typeof arm.sid!=='string')return null;
+        const sids=arm.sid.split(/[,，、]/).map(s=>s.trim()).sort();
+        for(const sid of sids){
+          if(!sid||seen.has(sid))return null;
+          seen.add(sid);
+        }
+        const share=arm.share!==null&&arm.share!==undefined&&arm.share!==''&&Number.isFinite(Number(arm.share))?Number(arm.share):null;
+        arms.push({role:arm.role,name:arm.name||'',sids,plannedPercent:share});
+      }
+      if(!arms.some(a=>a.role==='control')||!arms.some(a=>a.role==='treatment'))return null;
+      arms.sort((a,b)=>a.role!==b.role?(a.role==='control'?-1:1):a.sids[0]<b.sids[0]?-1:1);
+      return arms.map((arm,i)=>({...arm,id:'arm-'+(i+1)}));
+    }
+    function verifiedArmMap(expectedSegment,expectedVersion,evidenceArms,exactCount=true){
+      const liveStage=activeSegment(row);
+      const liveVersion=demoMode?'demo':workspaceState?.access?.demandVersions?.[row?.id];
+      if(!liveStage||!Number.isSafeInteger(expectedSegment)||liveStage.number!==expectedSegment||
+        !expectedVersion||!liveVersion||expectedVersion!==liveVersion)return null;
+      const derived=deriveStageArms(liveStage);
+      if(!derived)return null;
+      const byId=new Map(derived.map(a=>[a.id,a]));
+      if(Array.isArray(evidenceArms)){
+        if(exactCount&&evidenceArms.length!==derived.length)return null;
+        for(const ea of evidenceArms){
+          const da=byId.get(ea?.id);
+          if(!da||(ea.role&&da.role!==ea.role)||(ea.plannedPercent!==undefined&&da.plannedPercent!==ea.plannedPercent))return null;
+        }
+      }
+      return byId;
     }
     // Numbers and comparability come from the shared reader. Use the same
     // facts for the result card, pinned weekly evidence and clipboard.
     function sourceName(s){
       return [s?.sourceLabel,s?.provider,s?.skill?.id].filter(Boolean).join(' · ');
     }
-    function armLabel(armId,r){
-      const hit=r?.arms?.find(a=>a?.id===armId)||groupOptions.find(g=>g?.id===armId);
-      const name=hit?.name||hit?.label;
-      return name&&name!==armId?name+'（'+armId+'）':String(armId||'');
+    function armLabel(armId,r,fallbackRole=''){
+      const map=r?verifiedArmMap(r.segment,r.demandVersion,r.arms,!r.partialArms&&Array.isArray(r.arms)):null;
+      const verifiedName=map?.get(armId)?.name;
+      if(verifiedName)return verifiedName;
+      const role=r?.arms?.find(a=>a?.id===armId)?.role||fallbackRole||'';
+      return role==='control'?'对照组 '+armId:role==='treatment'?'实验组 '+armId:String(armId||'');
+    }
+    function uniqueLeadNotes(r){
+      const seen=new Set(),out=[];
+      for(const raw of [r?.lineage?.check?.message,r?.lineage?.message,...(r?.limitations||[])]){
+        const text=typeof raw==='string'?raw.trim():'';
+        if(text&&!seen.has(text)){seen.add(text);out.push(text);}
+      }
+      return out;
     }
     function routeRoleLabel(code){
       return code==='agent'?'Agent 查询':code==='code'?'固定代码':'';
@@ -1191,10 +1241,9 @@ globalThis.ProjectWriter=(()=>{
         if(!v)continue;
         lines.push(k+' · '+v.startDate+' 至 '+v.endDate+' · 配对 '+v.pairedDays+' 天'+
           (v.excludedDates.length?' · 排除 '+v.excludedDates.join('、'):'')+'。'+v.message);
-        for(const p of v.pairs)lines.push(armLabel(p.treatment,r)+' 对比 '+armLabel(p.control,r)+' · 有效 CPA 变化 · 甲 '+leadPctText(p.leftPct)+' / 乙 '+leadPctText(p.rightPct));
+        for(const p of v.pairs)lines.push(armLabel(p.treatment,r,'treatment')+' 对比 '+armLabel(p.control,r,'control')+' · 有效 CPA 变化 · 甲 '+leadPctText(p.leftPct)+' / 乙 '+leadPctText(p.rightPct));
       }
-      if(r.lineage?.check?.message)lines.push(r.lineage.check.message);
-      lines.push(r.lineage.message,...(r.limitations||[]));
+      lines.push(...uniqueLeadNotes(r));
       return lines.join('\n');
     }
     function leadHtml(r){
@@ -1210,7 +1259,7 @@ globalThis.ProjectWriter=(()=>{
         if(!v)return '';
         const head=k+' · '+v.startDate+' 至 '+v.endDate+' · 配对 '+v.pairedDays+' 天'+
           (v.excludedDates.length?' · 排除 '+v.excludedDates.join('、'):'');
-        const pairs=v.pairs.map(p=>'<div class="ws-lead-pair"><span><strong>'+esc(armLabel(p.treatment,r))+'</strong> 对比 '+esc(armLabel(p.control,r))+' · 有效 CPA 变化</span>'+
+        const pairs=v.pairs.map(p=>'<div class="ws-lead-pair"><span><strong>'+esc(armLabel(p.treatment,r,'treatment'))+'</strong> 对比 '+esc(armLabel(p.control,r,'control'))+' · 有效 CPA 变化</span>'+
           '<span>甲 '+leadPctHtml(p.leftPct)+' / 乙 '+leadPctHtml(p.rightPct)+
           (p.opposite?' <span class="ws-badge ws-badge-manual">方向相反</span>':'')+'</span></div>').join('');
         const detail=v.changes.length?'<details class="ws-lead-days"><summary>'+esc(k)+' · '+v.changes.length+' 处逐日差异</summary>'+
@@ -1218,7 +1267,7 @@ globalThis.ProjectWriter=(()=>{
         return '<div class="ws-lead-scope"><strong>'+esc(head)+'</strong>'+
           '<small class="ws-status" data-tone="'+(v.state==='different'?'error':'')+'">'+esc(v.message)+'</small>'+pairs+detail+'</div>';
       };
-      const notes=[check?.message,r.lineage?.message,...(r.limitations||[])].filter(Boolean);
+      const notes=uniqueLeadNotes(r);
       return '<div class="ws-result-box ws-lead-card"><div class="ws-head"><strong>两路有效线索核对 · '+esc(qLabel)+'</strong>'+
         '<div class="ws-row"><span class="ws-badge '+badgeCls+'">'+esc(stateText)+'</span>'+
         '<span class="ws-badge ws-badge-waiting">上游独立性：未核实</span></div></div>'+
@@ -1236,7 +1285,12 @@ globalThis.ProjectWriter=(()=>{
       const side='来源'+(idx===1?'乙':'甲')+(src?'（'+sourceName(src)+(role?' · '+role:'')+'）':role?'（'+role+'）':'');
       const kindText={aligned:'单路订正后两路转为一致',diverged:'单路更新后出现分歧',revised:'单路发生数值修订'}[rc.kind]||'单路发生数值更新';
       const fc=rc.firstChange;
-      const fcText=fc?(fc.date+' · '+armLabel(fc.armId)+' · '+({valid:'有效线索',spend:'消耗',deep:'深转化'}[fc.field]||fc.field)+' '+fc.from+' → '+fc.to+(rc.changedValues>1?' 等共 '+rc.changedValues+' 处':'')):'';
+      const checks=[];
+      if(rc.examplePair?.control)checks.push({id:rc.examplePair.control,role:'control'});
+      if(rc.examplePair?.treatment)checks.push({id:rc.examplePair.treatment,role:'treatment'});
+      const ref={segment:leadCatalog?.segment,demandVersion:leadCatalog?.demandVersion,arms:checks.length?checks:null,partialArms:true};
+      const fcRole=fc?.armId===rc.examplePair?.control?'control':fc?.armId===rc.examplePair?.treatment?'treatment':'';
+      const fcText=fc?(fc.date+' · '+armLabel(fc.armId,ref,fcRole)+' · '+({valid:'有效线索',spend:'消耗',deep:'深转化'}[fc.field]||fc.field)+' '+fc.from+' → '+fc.to+(rc.changedValues>1?' 等共 '+rc.changedValues+' 处':'')):'';
       const ep=rc.examplePair;
       const epText=ep&&(Number.isFinite(ep.beforePct)||Number.isFinite(ep.afterPct))?
         '该路有效 CPA 涨幅 '+leadPctText(ep.beforePct)+' → '+leadPctText(ep.afterPct):'';
@@ -1250,7 +1304,7 @@ globalThis.ProjectWriter=(()=>{
         return '<div class="ws-result-box ws-lead-catalog" data-we-lead-catalog><small class="ws-status" data-tone="error">'+
           esc(leadCatalog.conflictMsg)+'</small><div class="ws-row"><button type="button" class="outline" data-we-lead-reload>重新读取问题清单</button></div></div>';
       }
-      const {items,total,next}=leadCatalog;
+      const {items,total,next,catError}=leadCatalog;
       const coverage='已读 '+items.length+' / 共 '+total+' 题'+(next?'（尚未读完全段，可继续翻页）':'（本段可见普通实验线索题已读完）');
       const rowsHtml=items.length?'<div class="ws-lead-items">'+items.map(it=>{
         const [stText,stCls]=leadStateMeta(it.state);
@@ -1270,11 +1324,12 @@ globalThis.ProjectWriter=(()=>{
           (isActive?'当前核对本题':'按当前筛选核对本题')+'</button></div></div>'+
           '<small class="ws-status">'+esc(summary)+'</small>'+recentChangeHtml(it)+'</div>';
       }).join('')+'</div>':'<small class="ws-status">当前实验段暂无可见的普通实验逐日有效线索回执（未核对，不代表两路一致）。</small>';
+      const errHtml=catError?'<small class="ws-status" data-tone="error">'+esc(catError)+'</small>':'';
       const pager=next?'<div class="ws-row"><button type="button" class="outline" data-we-lead-more>继续读取下一页（第 '+next+' 页）</button><small class="ws-status">每页 8 题，翻页校验同一读端版本</small></div>':'';
       return '<div class="ws-result-box ws-lead-catalog" data-we-lead-catalog><div class="ws-head"><strong>本段普通实验线索问题清单</strong>'+
         '<small class="ws-status">'+esc(coverage)+'</small></div>'+
         '<small class="ws-status">仅反映源回执原范围，不替代上方筛选后的实验表或周报；不同来源不能证明上游独立。</small>'+
-        rowsHtml+pager+'</div>';
+        rowsHtml+errHtml+pager+'</div>';
     }
     function chooseSources(r){
       const options=new Map();
@@ -1291,36 +1346,58 @@ globalThis.ProjectWriter=(()=>{
           '<button type="button" class="outline" data-we-pair data-question="'+esc(qId)+'">核对选择</button></div></div>';
       }).join('');
     }
-    function renderLeadOutcome(host,r,errMsg=''){
-      const catHtml=leadCatalogHtml();
+    function ensureLeadSlots(host){
+      let catSlot=host.querySelector('[data-we-lead-catalog-slot]');
+      let outSlot=host.querySelector('[data-we-lead-outcome]');
+      if(!catSlot||!outSlot){
+        host.innerHTML='<div data-we-lead-catalog-slot class="ws-col"></div><div data-we-lead-outcome class="ws-col"></div>';
+        catSlot=host.querySelector('[data-we-lead-catalog-slot]');
+        outSlot=host.querySelector('[data-we-lead-outcome]');
+      }
+      return {catSlot,outSlot};
+    }
+    function renderLeadCatalogSlot(host){
+      const {catSlot}=ensureLeadSlots(host);
+      catSlot.innerHTML=leadCatalogHtml();
+    }
+    function renderLeadOutcomeSlot(host,r,errMsg=''){
+      const {outSlot}=ensureLeadSlots(host);
       if(errMsg){
-        host.innerHTML=catHtml+(catHtml?'<div class="ws-result-box"><small class="ws-status" data-tone="error">'+esc(errMsg)+'</small></div>':esc(errMsg));
+        outSlot.innerHTML='<div class="ws-result-box"><small class="ws-status" data-tone="error">'+esc(errMsg)+'</small></div>';
         return;
       }
-      if(!r)return;
+      if(!r){outSlot.replaceChildren();return;}
       if(!r.original){
-        host.innerHTML=catHtml+'<div class="ws-result-box"><small class="ws-status">'+esc(r.message)+'</small>'+
+        outSlot.innerHTML='<div class="ws-result-box"><small class="ws-status">'+esc(r.message)+'</small>'+
           (r.state==='choose'?chooseSources(r):r.sources.map(s=>'<small>'+esc(sourceName(s)+' · 数据截至 '+(s.dataThrough||'未知'))+'</small>').join(''))+'</div>';
         return;
       }
-      host.innerHTML=catHtml+leadHtml(r)+'<div class="ws-row"><button type="button" class="outline" data-we-quote-leads>连同两路依据写周报</button></div>';
+      outSlot.innerHTML=leadHtml(r)+'<div class="ws-row"><button type="button" class="outline" data-we-quote-leads>连同两路依据写周报</button></div>';
     }
     async function checkLeads(opts={}){
       if(!lastResult||analyzing||!current())return;
       const arg=Array.isArray(opts)?{receipts:opts}:(opts||{});
       let {question,receipts,loadCatalog=false}=arg;
       const explicit=Boolean(question||receipts);
-      const report=lastResult,seq=++leadSeq,host=find('lead-panel');
+      const report=lastResult,seq=++leadSeq,cSeq=loadCatalog?++catalogSeq:catalogSeq,host=find('lead-panel');
       const valid=()=>current()&&seq===leadSeq&&lastResult===report;
-      leadResult=null;host.hidden=false;host.textContent='正在读取两路依据…';
+      leadResult=null;host.hidden=false;
+      if(loadCatalog){
+        const {catSlot,outSlot}=ensureLeadSlots(host);
+        catSlot.replaceChildren();outSlot.textContent='正在读取两路依据…';
+      }else{
+        const {outSlot}=ensureLeadSlots(host);
+        outSlot.textContent='正在读取两路依据…';
+      }
       try{
         const ws=await loadWorkspaceClient();
         if(!valid())return;
         if(loadCatalog&&typeof ws.leadChecks==='function'){
           try{
             const cat=await ws.leadChecks({projectId:row.id,page:1});
-            if(!valid())return;
-            leadCatalog={items:[...cat.items],total:cat.total,page:cat.page,next:cat.next,revision:cat.revision};
+            if(!valid()||cSeq!==catalogSeq)return;
+            leadCatalog={items:[...cat.items],total:cat.total,page:cat.page,next:cat.next,revision:cat.revision,
+              demandVersion:cat.demandVersion,segment:cat.segment,catError:''};
             if(!explicit&&cat.items.length){
               const pick=cat.items.find(i=>i.state==='different')||cat.items.find(i=>i.state!=='matched')||cat.items[0];
               question=pick.question.id;
@@ -1357,40 +1434,52 @@ globalThis.ProjectWriter=(()=>{
         if(!valid())return;
         leadQuestion=r.sources[0]?.question?.id||r.questionId||leadQuestion;
         if(r.original)leadResult=r;
-        renderLeadOutcome(host,r);
+        renderLeadCatalogSlot(host);
+        renderLeadOutcomeSlot(host,r);
       }catch(err){
         if(!valid())return;
         if(lost(err)||err.status===404)return clearRevoked(err.message);
         if(err.status===409&&leadCatalog){
+          leadResult=null;leadQuestion='';
           leadCatalog={conflictMsg:'来源或回执已变化（409），已丢弃旧数字，请重新读取问题清单。'};
-          host.innerHTML=leadCatalogHtml();
+          renderLeadCatalogSlot(host);
+          renderLeadOutcomeSlot(host,null);
           return;
         }
-        renderLeadOutcome(host,null,err.status===409?'来源有变化，请重新核对。':err.message);
+        renderLeadCatalogSlot(host);
+        renderLeadOutcomeSlot(host,null,err.status===409?'来源有变化，请重新核对。':err.message);
       }
     }
     async function loadMoreLeadChecks(){
       if(!leadCatalog?.next||!lastResult||analyzing||!current())return;
-      const report=lastResult,seq=++leadSeq,host=find('lead-panel'),moreBtn=find('lead-more');
-      const valid=()=>current()&&seq===leadSeq&&lastResult===report;
+      const report=lastResult,cSeq=++catalogSeq,host=find('lead-panel'),moreBtn=find('lead-more');
+      const valid=()=>current()&&cSeq===catalogSeq&&lastResult===report;
       if(moreBtn){moreBtn.disabled=true;moreBtn.textContent='正在读取下一页…';}
       try{
         const ws=await loadWorkspaceClient();
         if(!valid())return;
         const nextCat=await ws.leadChecks({projectId:row.id,page:leadCatalog.next,revision:leadCatalog.revision});
         if(!valid())return;
-        leadCatalog={items:[...leadCatalog.items,...nextCat.items],total:nextCat.total,page:nextCat.page,next:nextCat.next,revision:nextCat.revision};
-        renderLeadOutcome(host,leadResult);
+        leadCatalog={items:[...leadCatalog.items,...nextCat.items],total:nextCat.total,page:nextCat.page,next:nextCat.next,
+          revision:nextCat.revision,demandVersion:nextCat.demandVersion??leadCatalog.demandVersion,
+          segment:nextCat.segment??leadCatalog.segment,catError:''};
+        renderLeadCatalogSlot(host);
       }catch(err){
         if(!valid())return;
         if(lost(err)||err.status===404)return clearRevoked(err.message);
-        leadResult=null;
         if(err.status===409){
+          leadResult=null;leadQuestion='';
           leadCatalog={conflictMsg:'翻页期间线索回执已变化（409），已丢弃旧批次数字，请重新读取第 1 页。'};
-          host.innerHTML=leadCatalogHtml();
+          renderLeadCatalogSlot(host);
+          renderLeadOutcomeSlot(host,null);
           return;
         }
-        renderLeadOutcome(host,null,err.message);
+        if(leadCatalog&&!leadCatalog.conflictMsg){
+          leadCatalog={...leadCatalog,catError:(err.message||'读取下一页失败')+'（可重试）'};
+          renderLeadCatalogSlot(host);
+          return;
+        }
+        renderLeadOutcomeSlot(host,null,err.message);
       }
     }
     function draftOf(report,note='',comparison=null){
@@ -1401,13 +1490,20 @@ globalThis.ProjectWriter=(()=>{
       const cutoff=a=>(a.defaultAnalysis?.coverage||a.coverage)?.period?.through;
       return cutoff(latest)>cutoff(old)?'同口径有新数据':'上游数据已订正';
     }
-    function weeklyDiffHtml(oldBlock,newBlock){
+    function weeklyDiffHtml(oldDraft,newReport){
+      const oldBlock=oldDraft?.analysis,newBlock=newReport?.analysis;
       if(!oldBlock||!newBlock)return '';
       const oldCov=oldBlock.selectedCoverage||oldBlock.coverage||{};
       const newCov=newBlock.selectedCoverage||newBlock.coverage||{};
       const method=newCov.method||oldCov.method||'ordinary';
       const metric=newCov.analysisMetric||newCov.metric||oldCov.analysisMetric||oldCov.metric||'cost';
-      const opts=newBlock.defaultAnalysis?.groupOptions||newBlock.groupOptions||oldBlock.defaultAnalysis?.groupOptions||oldBlock.groupOptions||groupOptions;
+      const rawOpts=newBlock.defaultAnalysis?.groupOptions||newBlock.groupOptions||oldBlock.defaultAnalysis?.groupOptions||oldBlock.groupOptions||[];
+      const vMap=oldDraft?.projectVersion&&oldDraft.projectVersion===newReport?.projectVersion?
+        verifiedArmMap(newReport.selection?.segment,newReport.projectVersion,rawOpts,true):null;
+      const opts=rawOpts.map(g=>{
+        const name=vMap?.get(g.id)?.name;
+        return name?{...g,name}:g;
+      });
       const oldComps=oldBlock.summary?.comparisons||[],newComps=newBlock.summary?.comparisons||[];
       const oldDv=String(oldBlock.dataVersion||'').slice(0,8),newDv=String(newBlock.dataVersion||'').slice(0,8);
       const rangeNote=[
@@ -1439,7 +1535,7 @@ globalThis.ProjectWriter=(()=>{
         '<small class="ws-status" data-we-weekly-status role="status" data-tone="'+(warning?'error':'')+'">'+esc(notice)+'</small>'+
         '<pre class="ws-prompt">'+esc(d.markdown)+'</pre>'+
         (d.comparison?leadHtml(d.comparison):d.leadGap?'<small class="ws-status" data-tone="error">'+esc(d.leadGap)+'</small>':'')+
-        (d.pendingUpdate?weeklyDiffHtml(d.analysis,d.pendingUpdate.analysis)+'<details><summary>对照最新结果 · '+esc(d.pendingUpdate.analysis.dataVersion.slice(0,8))+'</summary>'+
+        (d.pendingUpdate?weeklyDiffHtml(d,d.pendingUpdate)+'<details><summary>对照最新结果 · '+esc(d.pendingUpdate.analysis.dataVersion.slice(0,8))+'</summary>'+
           '<div class="ws-prompt ws-evidence-text">'+esc(d.pendingUpdate.markdown)+'</div></details>':'')+
         '<label><small>手写补充（选填，更新引用时保留）</small><textarea maxlength="12000" data-we-weekly-note placeholder="写下你的判断或下一步…">'+esc(d.note)+'</textarea></label>'+
         '<div class="ws-row"><button type="button" class="primary" data-we-weekly-save>'+(d.saved?'保存补充':'保存到我的草稿')+'</button>'+
@@ -1603,7 +1699,12 @@ globalThis.ProjectWriter=(()=>{
         wsSharedScopes.set(sKey,intent);
         document.dispatchEvent(new CustomEvent('flowdesk:scope-change',{detail:{projectId:row.id,selection:data.selection}}));
         const a=data.analysis||{};
-        const options=a.defaultAnalysis?.groupOptions||a.groupOptions||[];
+        const rawOptions=a.defaultAnalysis?.groupOptions||a.groupOptions||[];
+        const vMap=verifiedArmMap(data.selection?.segment,data.projectVersion,rawOptions,true);
+        const options=rawOptions.map(g=>{
+          const verified=vMap?.get(g.id)?.name;
+          return verified?{...g,name:verified}:g;
+        });
         if(JSON.stringify(options)!==JSON.stringify(groupOptions)){
           groupOptions=options;
           const wrap=body.querySelector('[data-we-groups-wrap]'),gHost=body.querySelector('[data-we-groups]');

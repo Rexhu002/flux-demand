@@ -47,7 +47,7 @@ globalThis.ProjectReviews=(()=>{
   }
   // One lazy read per confirmation dialog. Only the project ID is sent; the
   // person's draft and the choice stay local until they press Confirm.
-  function plan(row,host,live,signal){
+  function plan(row,host,live,signal,onChange){
     host.classList.add('vr-plan');
     host.innerHTML='<strong></strong><small data-vr-scope></small><span data-vr-time></span>'+
       '<span class="vr-check" data-vr-check></span><small data-vr-hint></small>'+
@@ -58,19 +58,44 @@ globalThis.ProjectReviews=(()=>{
       el.hidden=!value;
       el.textContent=value||'';
     };
-    let reading=false,data,failed=false,items=[],pendingLoad=null;
+    let reading=false,data,failed=false,items=[],pendingLoad=null,loadCtrl=null;
     const words=list=>list.filter(Boolean).join(' · ');
+    const eligibleRow=()=>!demoMode&&available(row)&&row.visibility!=='private'&&row.state==='实验中'&&hasLinkedExperiment(row);
+    const hasWatch=(entries=items)=>entries.some(p=>['action','hypothesis'].includes(p.kind)&&ProjectFocus.waits(p.text));
+    function requiresCheck(entries=items){
+      if(!eligibleRow()||!toggle.checked)return false;
+      if(entries.some(p=>ProjectFocus.declines(p.text)||p.kind==='decision'&&ProjectFocus.needsContext(p.text)))return false;
+      const rules=entries.filter(p=>['action','hypothesis'].includes(p.kind)).map(p=>ProjectFocus.waitRule(p.text)).filter(Boolean);
+      return rules.length===1&&ProjectFocus.canVerify(rules[0]);
+    }
+    function startLoad(timeoutMs=5000){
+      if(reading||data)return pendingLoad||Promise.resolve();
+      reading=true;failed=false;
+      const ctrl=new AbortController();
+      loadCtrl=ctrl;
+      const onParentAbort=()=>ctrl.abort();
+      if(signal){
+        if(signal.aborted)ctrl.abort();
+        else signal.addEventListener('abort',onParentAbort,{once:true});
+      }
+      const timer=setTimeout(()=>ctrl.abort(),timeoutMs);
+      const load=demoMode?ProjectWriter.readSnapshot(row).then(coverage=>({coverage})):inspect(row,ctrl.signal);
+      pendingLoad=load.then(value=>{data=value;failed=!data;},()=>{failed=true;}).finally(()=>{
+        clearTimeout(timer);
+        if(signal)signal.removeEventListener('abort',onParentAbort);
+        if(loadCtrl===ctrl)loadCtrl=null;
+        reading=false;pendingLoad=null;
+        show();onChange?.();
+      });
+      return pendingLoad;
+    }
     function show(){
       if(!live())return;
       const rules=items.filter(p=>['action','hypothesis'].includes(p.kind)).map(p=>ProjectFocus.waitRule(p.text)).filter(Boolean);
       const declined=items.some(p=>ProjectFocus.declines(p.text));
       host.hidden=!rules.length||row.visibility==='private'||row.state!=='实验中'||!hasLinkedExperiment(row);
       if(host.hidden)return;
-      if(!reading&&!data&&!failed){
-        reading=true;
-        const load=demoMode?ProjectWriter.readSnapshot(row).then(coverage=>({coverage})):inspect(row,signal);
-        pendingLoad=load.then(value=>{data=value;failed=!data;},()=>{failed=true;}).finally(()=>{reading=false;pendingLoad=null;show();});
-      }
+      if(!reading&&!data&&!failed)startLoad();
       const c=data?.coverage,rule=rules[0],offer=rules.length===1&&ProjectFocus.canVerify(rule)&&data?.availableCheck;
       const postOnly=rules.some(r=>r.postOnly);
       const mismatch=c&&postOnly&&c.method!=='did';
@@ -100,7 +125,25 @@ globalThis.ProjectReviews=(()=>{
       if(enabled&&!recording&&offer)return {reviewPlan:offer.binding};
       return recording||declined||qualified?{reviewPlan:'note'}:undefined;
     }
-    return {update(entries){items=entries;return show();},ready:()=>pendingLoad||Promise.resolve()};
+    toggle.onchange=()=>{show();onChange?.();};
+    return {
+      update(entries){items=entries;return show();},
+      hasWatch,
+      requiresCheck,
+      reading:()=>reading,
+      loaded:()=>Boolean(data),
+      failed:()=>failed,
+      hasOffer:()=>Boolean(data?.availableCheck&&data?.reviewEnabled!==false),
+      ready:()=>pendingLoad||Promise.resolve(),
+      retry:()=>{
+        if(reading||data)return pendingLoad||Promise.resolve();
+        failed=false;
+        const p=startLoad();
+        show();
+        return p;
+      },
+      abortLoad:()=>{if(loadCtrl)loadCtrl.abort();}
+    };
   }
   // Event bodies are fetched only when the author opens that exact draft.
   // The queue and directory never aggregate or cache private measurements.

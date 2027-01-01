@@ -1143,7 +1143,20 @@ globalThis.ProjectSpace=(()=>{
     const exploreShortcut=analysis&&linked&&Boolean(globalThis.ProjectWriter?.explorerSlot?.(row))?btn('open-explorer','联动筛选与周报'):'';
     const write=analysis&&linked&&!readOnly(row)?btn('analysis',icon('pencil')+' 写实验分析'):'';
     const contextBar=analysis&&linked?(()=>{
-      const arms=(stage.experimentArms||[]).map(a=>(a.role==='control'?'对照 ':'实验 ')+a.name+'（'+a.sid+(a.plannedShare!=null?' · '+a.plannedShare+'%':'')+'）').join(' / ');
+      const armList=typeof knownArms==='function'?knownArms(stage):(stage.experimentArms||[]);
+      const shares=armList.map(a=>a.share!==null&&a.share!==undefined&&a.share!==''&&Number.isFinite(Number(a.share))?Number(a.share):null);
+      const arms=armList.map((a,idx)=>{
+        const s=shares[idx];
+        const roleLabel=a.role==='control'?'对照 ':'实验 ';
+        const name=a.name||(a.role==='control'?'对照组':'实验组');
+        const sid=a.sid||'待分配';
+        const shareText=s!==null?'计划 '+s+'%':'计划未填';
+        return roleLabel+name+'（'+sid+' · '+shareText+'）';
+      }).join(' / ');
+      const splitNote=!armList.length?'':
+        shares.some(s=>s===null)?' · 计划分流未知（不代表实际入组）':
+        (new Set(shares).size>1||shares.some(s=>s<=0))?' · 不等分流（计划比例不代表实际入组）':
+        ' · 计划分流不代表实际入组';
       const activeDocs=(globalThis.ProjectWriter?.docs?.(row)||[]).filter(d=>!d.archived);
       const planDoc=activeDocs.find(d=>d.kind==='方案')||activeDocs[0];
       const extPrd=typeof safeHttpUrl==='function'?safeHttpUrl(row.prdUrl):'';
@@ -1151,7 +1164,7 @@ globalThis.ProjectSpace=(()=>{
         planDoc?link(path(row,'docs',planDoc.id),'查看方案 · '+esc(planDoc.title)+' v'+planDoc.version):'',
         extPrd?'<a class="v-link" href="'+esc(extPrd)+'" target="_blank" rel="noopener noreferrer">外部 PRD ↗</a>':''
       ].filter(Boolean).join('');
-      return (arms||docLinks)?'<div class="v-exp-context">'+(arms?'<small class="v-exp-arms">分组配置：'+esc(arms)+'</small>':'')+(docLinks?'<div class="v-tools">'+docLinks+'</div>':'')+'</div>':'';
+      return (arms||docLinks)?'<div class="v-exp-context">'+(arms?'<small class="v-exp-arms">分组配置：'+esc(arms+splitNote)+'</small>':'')+(docLinks?'<div class="v-tools">'+docLinks+'</div>':'')+'</div>':'';
     })():'';
     return '<section class="v-card v-data" data-v-result-for="'+row.id+'">'+heading('实验表现','<div class="v-tools">'+report+exploreShortcut+write+'</div>')+
       (linked?'<div class="v-meta"><span>第 '+stage.number+' 段</span>'+(stage.start?'<span>SID 切换 '+esc(stage.start)+'</span>':'')+'<span>主指标 '+esc(demandProfile(row).metricLabel)+'</span><span>'+esc(demandPlacementLabel(row))+'</span></div>'+
