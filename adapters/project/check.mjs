@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import {projectClient} from './client.mjs';
 import {verifiedInfoflowReceiver} from '../infoflow/bridge.mjs';
 
-export async function rehearseProject(visit,{fastReview=false,corrections=false,materials=false}={}){
+export async function rehearseProject(visit,{fastReview=false,corrections=false,materials=false,extraApps=[]}={}){
   const dir=await mkdtemp(join(tmpdir(),'flowdesk-bridge-')),password=randomUUID(),token=randomUUID(),im=randomUUID();
   const reader=randomUUID(),proposer=randomUUID(),evidenceReader=randomUUID(),signals=randomUUID();
   const company='default',demandIds=['1001'],apps=[
@@ -21,6 +21,7 @@ export async function rehearseProject(visit,{fastReview=false,corrections=false,
     {id:'evidence-reader',company,label:'项目回查',demandIds,token:evidenceReader,decisionIndex:true,resumeIndex:true,
       actions:['project.context.read','project.memory.read','project.analysis.read','project.review.read','project.memory.lookup']},
     {id:'proposer',company,label:'建议草拟',demandIds,token:proposer,actions:['demand.status','schedule.update','experiment.groups']}];
+  apps.push(...extraApps);
   const candidate=corrections?randomUUID():null;
   const preparer=materials?randomUUID():null;
   if(preparer)apps.push({id:'review-kit',company,label:'复核材料演练',demandIds,token:preparer,
@@ -190,5 +191,9 @@ async function rehearseCapture({url,owner,client:writer,apps,result}){
   console.log('换客户端只给编号，读到 AI 待验证假设「'+found.text+'」。');
   console.log('PASS 未创建正式决定，未修改实验或流量。');
 }
-if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))
-  await rehearseProject(process.argv.includes('--capture')?rehearseCapture:process.argv.includes('--resume')?rehearseResume:undefined);
+if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+  if(process.argv.includes('--exchange')){
+    const {exchangeDemo}=await import('./exchange-demo.mjs');
+    await exchangeDemo(rehearseProject);
+  }else await rehearseProject(process.argv.includes('--capture')?rehearseCapture:process.argv.includes('--resume')?rehearseResume:undefined);
+}

@@ -4,12 +4,12 @@ import {validateProjectAnalysis} from './contract.mjs';
 
 const help={
   schemaVersion:1,command:'node adapters/project/cli.mjs',
-  read:['compare-leads id [--question id] [--receipts left,right] [--range start,through] [--exclude day,...]',
+  read:['handoff id [--question id]','compare-leads id [--question id] [--receipts left,right] [--range start,through] [--exclude day,...]',
     'capabilities','capture-status id ref','projects [page] [--all]','context id [--memory] [--materials] [--sids]',
     'lineage id [page]','handover id [page]','impact id thread version [page]','citations id [page]','references id [page]','reference-checks id [page revision]',
     'digest [page]','review-brief [page revision | --all]','review-changes --start','review-daily --start','review-inbox --start','inspect id','review id [--leads]','materials id [revision]',
     'review-trace id [revision [thread version] [--notes] [--pin traceRevision]]','resume id [--previous | page revision]','decisions id [page revision]','note id thread version','changes id thread version','questions id [page]','question id receipt [key]','attention id [page revision]','history id [page] [focusReceipt]','evidence id receipt'],
-  jsonStdin:['capture id [--only summary,hypothesis,risk,next]','capture id --send','review-changes','review-daily','review-inbox','correction-preview id [page]','validate id','submit id','observe id','propose id'],
+  jsonStdin:['handoff id --verify','capture id [--only summary,hypothesis,risk,next]','capture id --send','review-changes','review-daily','review-inbox','correction-preview id [page]','validate id','submit id','observe id','propose id'],
   environment:['LOCAL_FLOWDESK_URL','LOCAL_FLOWDESK_COMPANY','LOCAL_FLOWDESK_TOKEN'],
   reviewInboxEnvironment:['LOCAL_FLOWDESK_READER'],
   localInbox:{command:'review-inbox --local [--start | --apply]',environment:['LOCAL_FLOWDESK_INBOX_DIR']}
@@ -86,6 +86,11 @@ async function execute([cmd,id,...rest]){
     return client.projectPage(page(id==='--all'?undefined:id),all?null:'实验中');
   }
   args(project(id));
+  if(cmd==='handoff'){
+    const verify=rest.length===1&&rest[0]==='--verify';
+    args(!rest.length||verify||rest.length===2&&rest[0]==='--question');
+    return client.handoff(id,verify?{expected:await input(id)}:{question:rest[1]});
+  }
   if(cmd==='capture-status'){
     args(rest.length===1);
     return client.captureStatus(id,rest[0]);

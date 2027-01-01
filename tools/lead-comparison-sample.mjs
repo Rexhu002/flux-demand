@@ -9,6 +9,13 @@ import {day} from '../tests/review-fixture.mjs';
 const clean=[];
 try{
   const h=await fixture({after:fn=>clean.push(fn)});
+  const samplePaths=process.argv.includes('--registered')?
+    JSON.parse(await readFile(new URL('../docs/design/lead-source-sample.json',import.meta.url),'utf8')):null;
+  if(samplePaths){
+    h.apps[0].leadSource=samplePaths.agent;
+    h.apps[1].leadSource=samplePaths.code;
+    h.env.FLOWDESK_AGENT_CONNECTORS=JSON.stringify(h.apps);
+  }
   const left=await h.submit(h.report),right=await h.submit(h.warehouse);
   const receipts=[left.id,right.id];
   const report=await h.ws.analyzeExperiment({projectId:1,selection:{method:'ordinary',excluded:[day(6)]}});
@@ -76,6 +83,7 @@ try{
   const sample={state,message,lineage,original,exploration,limitations,afterCorrection:corrected.original};
   if(process.argv.includes('--check')){
     const expected=JSON.parse(await readFile(new URL('../docs/design/lead-comparison-sample.json',import.meta.url),'utf8'));
+    if(samplePaths)Object.assign(expected.lineage,{check:samplePaths.check,message:samplePaths.check.message});
     assert.deepEqual(sample,expected);
     console.log('PASS 推荐卡排序 · 3 天 → 2 天 → 恢复 3 天。两路有效 CPA -5.5% / +26%，订正后旧引用需重查。');
   }else console.log(JSON.stringify(sample,null,2));

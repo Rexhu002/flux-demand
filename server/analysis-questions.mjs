@@ -131,6 +131,7 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
   const comparable='signature=expected AND (requested IS NULL OR metrics=requested)';
   function record(r,brief=false,now=Date.now()){
     const a={...JSON.parse(r.payload),id:r.receipt,demandVersion:r.record_version,historical:!!r.superseded};
+    delete a.leadPathStamp;
     if(r.topic||r.current_attempt!=null){
       const current=!a.historical&&r.current_attempt!==0;
       const guard=current&&r.lead_guard?JSON.parse(r.lead_guard):null;
@@ -352,7 +353,7 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
       WHERE p.payload IS NOT NULL ${byQuestion||batch?'AND p.superseded=0':''}${current?' AND p.segment=g.segment':''}
     )`;
     const accessArgs=[...base.args,JSON.stringify(ids),JSON.stringify(grants),company];
-    if(compare)return agentReply(await compareLeadSources(ctx.db,{company,id:ids[0],params,access,args:accessArgs,status,
+    if(compare)return agentReply(await compareLeadSources(ctx.db,{company,apps:ctx.apps,id:ids[0],params,access,args:accessArgs,status,
       bad,conflict:agentConflict,missing:agentMissing}));
     if(attention)return attentionPage(ctx,params,out,ids,access,accessArgs,offset,size);
     // Only the person allowed to manage these connectors may learn about a

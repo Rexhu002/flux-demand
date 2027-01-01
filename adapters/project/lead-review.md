@@ -66,3 +66,7 @@ GET /api/agent/v1/analysis-results?company=default&view=lead-comparison&demandId
 | `missing_base` | 基础量一致但部分成本或变化无分母。若同时有差异，状态保留 `different`。缺失的涨幅及方向用 `null` |
 
 顶层 `state` 指向原回执范围。`original` 和可选的 `exploration` 分别给出配对天数、排除日、两边按臂合计、各对有效 CPA 相对变化百分数、方向是否相反以及逐日差异。`delta` 为右侧减左侧。有效 CPA 使用该范围内合计消耗除以合计有效线索。`lineage.relation` 区分同作业、同来源、同应用或未知，`independence` 始终为 `unknown`。同一上游可能由不同应用转交。`requiresHumanDecision` 始终为真。参见[同源 SDK 的复验方法](../../docs/design/workspace-contract.md#两路有效线索核对)。
+
+## 可选的来源核对
+
+部署方按[双端联调说明](../../scripts/双端联调.md#如何登记取数路径)登记 `leadSource`。登记与回执的匹配在服务端完成，提交方不传登记字段。若有 `lineage.check`，按左右顺序读 `routes`，按较早水位读 `dataThrough`。`not_comparable / lead_rules` 表示有效线索定义或归因规则不同，`mismatch` 列出不同项。`needs_review / lead_registration` 表示登记错误或已变。两者均无数值对照。未登记部署保留原结构。

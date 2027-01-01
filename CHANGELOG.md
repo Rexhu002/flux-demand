@@ -1,12 +1,18 @@
 # 流策更新记录
 
-## 开发中 · 从方案、分析和讨论带回项目材料
+## 开发中 · 两个宿主核对同一份项目进度与取数差异
+
+- [`handoff`](scripts/双端联调.md) 只读核对当前共享记录，也可指定分析问题。两个宿主分别持有授权。核对单不含正文、SID、取数值或翻页凭据。
+- 取数应用可按版本登记 Agent 查询或固定代码、有效线索定义、归因和上游。沿用原周报和对照入口。定义或归因冲突时不计算差异，共用来源明确提示，未登记的原有部署保持原格式。
+- 无新增数据库迁移或必填配置。检查 `node adapters/project/check.mjs --exchange`。实际来源独立性须在部署方核实。
+
+## [stable-d94e164dea9a](https://github.com/Rexhu002/flux-demand/releases/tag/stable-d94e164dea9a) · 从方案、分析和讨论带回项目材料
 
 - Codex、AGY 等宿主可在本地预览、选择[几条可共享的内容](scripts/项目分析接入.md#把本轮工作交回项目)，一次送到「项目记忆 → 待收录」。重试同一预览会找回原回执。
 - 管理员逐条改写、收录或忽略。另一位获准的 Agent 从项目编号接续时，可以核对收录版本的来源、材料类别和收录时是否改写。保留 AI 推断标记，不自动改变决定或实验配置。
 - 复用 `project.context.read` 与 `memory.propose`，无需新增数据库迁移或必填配置。隔离演练用 `node adapters/project/check.mjs --capture`。
 
-## 开发中 · 从项目编号接续工作
+## [stable-3c39a70e7adc](https://github.com/Rexhu002/flux-demand/releases/tag/stable-3c39a70e7adc) · 从项目编号接续工作
 
 - 新会话用 [`resume 1001`](scripts/项目分析接入.md#只给项目编号接着做) 查本期决定、阻塞、待办、跟进、假设及最近进展。可主动带上已关联的前期经验。审批权限和个人材料均不随之开放。
 - 接入方可用 `node adapters/project/check.mjs --resume` 在临时库验证。新读取能力需单独启用。现有决定目录和数据结构不变。

@@ -1,0 +1,29 @@
+{
+  "agent": {
+    "route": "agent",
+    "provider": "dashboard",
+    "skillId": "leads",
+    "skillVersion": "1",
+    "definition": "qualified-v1",
+    "attribution": "week-v1",
+    "upstreams": ["events-demo", "cost-demo"]
+  },
+  "code": {
+    "route": "code",
+    "provider": "records",
+    "skillId": "leads",
+    "skillVersion": "1",
+    "definition": "qualified-v1",
+    "attribution": "week-v1",
+    "upstreams": ["totals-demo"]
+  },
+  "check": {
+    "routes": ["agent", "code"],
+    "definition": "same",
+    "attribution": "same",
+    "upstreams": "declared_disjoint",
+    "dataThrough": "2025-01-07",
+    "state": "declared_separate",
+    "message": "已登记 Agent 查询和固定代码两条路径，线索定义和归因规则一致。登记的上游未重合，实际独立性仍需核实。"
+  }
+}

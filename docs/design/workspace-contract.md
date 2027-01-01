@@ -63,6 +63,14 @@ node tools/project-rehearsal.mjs --workspace --serve
 
 [模拟返回值节选](lead-comparison-sample.json)使用推荐卡排序，日期固定在模拟库。运行 `node tools/lead-comparison-sample.mjs --check`。构建 Worker 后可加 `--worker` 复测同源权限。联合版本可加 `--draft`，验证保存个人周报、重启、恢复原选择、订正后拒绝旧回执及保留手写内容。接口只保存两条索引。重开时查 `live.leadCheck`，只有 `current` 可使用其 `comparison`。`needs_review` 保留实验原稿和补充，隐藏旧的线索数值，不自动改用新回执。完整条件见[线索接口](../../adapters/project/lead-review.md#同一问题的两路回执)。
 
+### 可选的取数路径说明
+
+沿用 `ws.compareLeads`。未配置的部署与上面的原样例一致。登记后返回[模拟字段](lead-source-sample.json)中的 `lineage.check`（JSON 的 `check` 项）。`agent` 和 `code` 两项仅供部署演练。执行 `node tools/lead-comparison-sample.mjs --registered --worker --draft --check` 验证与授权 Agent 读取结果相同，先构建 Worker。
+
+- AGY 可继续显示 `lineage.message` 和顶层 `message`。`check.routes` 与 `sources` 同序，允许单侧为空，`check.dataThrough` 是两侧较早水位，未知留空。未登记沿用已有文案。`independence` 始终是 `unknown`。
+- `not_comparable / lead_rules`、`needs_review / lead_registration` 走现有无数值分支。即使有 `matched` 也只表示当期逐日基础量一致。两端读到同一份结果时仍可有两路差异。
+- [核对单](../../scripts/双端联调.md)仅由获准的自托管客户端使用。网页仍走同源登录，无需向浏览器下发服务令牌、注册信息或新增一套流程。
+
 ## 共享选择与验收目标
 
 下列规则已纳入[联合演练](../../.github/qa/project-explorer.cjs)。沿用[分析选择校验](../../server/workspace-analysis.mjs)、[对话入口](../../dist/project-experiment-turn.js)与[报告日期组件](../../dist/report-dates.js)。用已有授权的同源客户端，无需新增一套筛选 API 或共享管理员身份。

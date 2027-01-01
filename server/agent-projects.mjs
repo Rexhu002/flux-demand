@@ -1,3 +1,4 @@
+import {leadPathStamp} from './lead-paths.mjs';
 import {readProjectIndex} from './agent-project-index.mjs';
 import {projectAnalysisReader,analysisMemoryProjection} from './analysis-questions.mjs';
 import {agentMaterialContext,submitMaterial} from './project-materials.mjs';
@@ -87,9 +88,11 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
   }
   async function directory(ctx,id,params,view){
     if(!ctx.service.actions.includes('project.'+view+'.read'))denied();
-    const page=options(params,['page','revision']),expected=params.get('revision');
+    const exchange=params.has('exchange');
+    if(exchange&&(view!=='resume'||params.get('exchange')!=='1'))bad();
+    const page=options(params,[exchange?'exchange':'page','revision']),expected=params.get('revision');
     if((page>1||expected!==null)&&!/^[a-f0-9]{64}$/.test(expected||''))bad();
-    const result=await readProjectIndex(ctx,id,{base:scoped(ctx,id),view,page,expected,query,agentMissing,agentConflict});
+    const result=await readProjectIndex(ctx,id,{base:scoped(ctx,id),view,page,exchange,expected,query,agentMissing,agentConflict});
     return agentReply(result);
   }
   async function lookup(ctx,id,params){
@@ -154,7 +157,7 @@ export function agentProjectChannel({agentFail,agentMissing,agentConflict,agentR
     const receivedAt=new Date().toISOString(),uuid=crypto.randomUUID(),generated=new Date(b.generatedAt).toISOString();
     // Retain labels at receipt time. No credentials, raw SID lists, project text, SQL or platform response.
     const payload=JSON.stringify({...b,generatedAt:generated,arms,primaryMetric:project.primaryMetric,...counts,
-      connector:app.id,sourceLabel:app.label,receivedAt});
+      ...leadPathStamp(app.leadSource,b),connector:app.id,sourceLabel:app.label,receivedAt});
     const [write]=await db.batch([db.prepare(`INSERT INTO project_analysis(company,connector,generation,fingerprint,event_key,input_hash,
       demand,segment,receipt,generated_at,received_at,payload)
       SELECT ?,?,?,?,?,?,?,?,?,?,?,? ${base.sql} AND d.record_version=?

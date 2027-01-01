@@ -274,7 +274,8 @@ async function checkAnalysisDraftUpgrade(){
 }
 // The same decision-only reader keeps its old projection. Discovering work
 // requires fresh consent even when reusing its connector ID and token.
-async function checkResumeUpgrade(){
+async function checkResumeUpgrade(existingIndex=false){
+  // #51 and #52 already issued grant-specific cursors. Exercise both SDKs.
   const file=join(scratch,'resume.sqlite'),company='default',url='https://local.test';
   const reader={id:'previous',token:crypto.randomUUID(),company,label:'接续演练',demandIds:['1'],decisionIndex:true,
     actions:['project.context.read','project.memory.read','project.memory.lookup']};
@@ -282,10 +283,11 @@ async function checkResumeUpgrade(){
     actions:['project.context.read','memory.propose']};
   const inbox='/api/agent/v1/observations';
   const settings={FLOWDESK_OWNER_SUBJECT:admin.subject,FLOWDESK_PROXY_KEY:'fixture'};
-  const visit=async(dir,run)=>{
+  if(existingIndex)reader.resumeIndex=true;
+  const visit=async(dir,run,clientDir=dir)=>{
     const env={...settings,FLOWDESK_AGENT_CONNECTORS:JSON.stringify([reader,writer])};
     const {agentApi}=await import(pathToFileURL(join(dir,'server/agent.mjs')));
-    const {projectClient}=await import(pathToFileURL(join(dir,'adapters/project/client.mjs')));
+    const {projectClient}=await import(pathToFileURL(join(clientDir,'adapters/project/client.mjs')));
     const h=await open(dir,file,env);
     const client=app=>projectClient({url,company,token:app.token},(u,o)=>agentApi(new Request(u,o),h.db,env));
     try{await run(h.api,client(reader),client(writer));}finally{h.close();}
@@ -295,7 +297,7 @@ async function checkResumeUpgrade(){
     const {generation}=connectors.find(c=>c.id===app.id);
     await api(path,{connector:app.id,generation,enabled:true});
   };
-  let decisions,preview,receipt;
+  let decisions,preview,receipt,original;
   await visit(oldDir,async(api,client)=>{
     await api('/api/workspace',{revision:0,changes:[{c:'demands',k:'1',v:{...demand,owner:''}}]});
     await enable(api);
@@ -306,7 +308,28 @@ async function checkResumeUpgrade(){
       await api(journal,{op:'add',eventId:'previous-'+kind,demandVersion:version,kind,text});
     decisions=await client.decisions('1');
     assert.equal(decisions.total,1);
+    if(existingIndex)original=await client.resume('1');
   });
+  if(existingIndex){
+    let packet;
+    const unchanged=async client=>assert.deepEqual(await client.resume('1',{revision:original.revision}),original);
+    await visit(newDir,async(_,client)=>unchanged(client),oldDir);
+    await visit(newDir,async(_,client)=>{
+      await unchanged(client);
+      packet=await client.handoff('1');
+      assert.equal(packet.total,2);
+    });
+    await visit(oldDir,async(_,client)=>{
+      await unchanged(client);
+      await assert.rejects(client.handoff('1'),{cliCode:'HANDOFF_UNAVAILABLE'});
+    },newDir);
+    await visit(newDir,async(_,client)=>{
+      await unchanged(client);
+      assert.deepEqual(await client.handoff('1'),packet);
+    });
+    console.log('PASS previous resume cursor, unchanged response and optional handoff across restart and rollback');
+    return;
+  }
   await visit(newDir,async(api,client)=>{
     assert.deepEqual(await client.decisions('1',{revision:decisions.revision}),decisions);
     await assert.rejects(client.resume('1'),{status:403});
@@ -363,6 +386,7 @@ try{
   execFileSync(process.execPath,['scripts/package.mjs'],{cwd:root});
   execFileSync('tar',['-xzf',join(root,'outputs/flowdesk.tar.gz'),'-C',newDir]);
   if(baseline.startsWith('90127e760725'))await checkResumeUpgrade();
+  if(baseline.startsWith('3c39a70e7adc')||baseline.startsWith('d94e164dea9a'))await checkResumeUpgrade(true);
   if(baseline.startsWith('1604d14214d7'))await checkAnalysisDraftUpgrade();
   if(baseline.startsWith('fad5ed80c58c'))await checkThreadUpgrade();
   if(baseline.startsWith('f6a57ac'))await checkAnalysisUpgrade();
