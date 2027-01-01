@@ -139,9 +139,14 @@ globalThis.ProjectAttention=(()=>{
       '<div class="va-ops"><button class="v-link" type="button" data-v-recheck="'+row.id+'">重新读取项目</button></div></article>';
     const toggle='<button type="button" class="v-link va-expand" data-va="evidence" aria-expanded="'+details+'">'+
       (details?'收起依据':'看依据')+icon('down')+'</button>';
+    const inlineContext=!full&&!details&&item.receipt?(()=>{
+      const dec=item.receipt.evidence?.decision?.text,watch=item.note?.text;
+      const parts=[dec&&'同次决定「'+dec+'」',watch&&watch!==dec&&'复核约定「'+watch+'」'].filter(Boolean);
+      return parts.length?'<small class="va-inline-context">'+esc(parts.join(' · '))+'</small>':'';
+    })():'';
     return '<article data-va-id="'+id+'" data-kind="'+kind+'"'+targetAttr+'>'+side+
       '<div class="va-body"><div class="va-main"><span class="va-label">'+esc(item.label)+'</span><strong>'+esc(item.title)+'</strong>'+
-      (item.brief?'<span class="va-brief">'+esc(item.brief)+'</span>':'')+'</div>'+
+      (item.brief?'<span class="va-brief">'+esc(item.brief)+'</span>':'')+'</div>'+inlineContext+
       (full&&!details?'<small>'+esc(item.brief||item.reason)+'</small>'+numbers(item.snapshot):'')+(details?why(item):'')+'</div>'+
       '<div class="va-ops">'+(until?'<small>'+statusText(until)+'</small>'+btn('restore','恢复提醒','va-act')+
         (kind==='decisionReview'?btn('act',until==='reviewed'?'回看核对版本':'对比分析'):''):

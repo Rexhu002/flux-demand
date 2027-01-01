@@ -1113,12 +1113,17 @@ globalThis.ProjectSpace=(()=>{
   }
   function projectHeader(row,page){
     const tools=globalThis.ProjectInbox?.launch(row)||'';
+    const origin=globalThis.__flowOriginReturn;
+    const originBtn=origin&&origin.rowId===row.id&&origin.userKey===userKey()?
+      '<span>·</span><button type="button" class="v-link v-origin-back" data-v2="origin-back">返回'+(origin.nav==='首页'?'全局概览':'需求池')+'</button>':'';
     const crumb='<div class="v-crumb">'+link('#projects',icon('left')+' 项目空间')+'<span>/</span><label>AD-'+row.id+icon('down')+
-      '<select data-v-switch aria-label="切换项目">'+rows.map(r=>'<option value="'+r.id+'" '+(r.id===row.id?'selected':'')+'>'+esc('AD-'+r.id+' · '+r.title)+'</option>').join('')+'</select></label></div>';
+      '<select data-v-switch aria-label="切换项目">'+rows.map(r=>'<option value="'+r.id+'" '+(r.id===row.id?'selected':'')+'>'+esc('AD-'+r.id+' · '+r.title)+'</option>').join('')+'</select></label>'+originBtn+'</div>';
+    const scheduleText=[row.planStart,row.planEnd].filter(Boolean).join(' 至 '),expWindow=[row.expStart,row.expEnd].filter(Boolean).join(' 至 ');
+    const scheduleChip=scheduleText?'<span>排期 '+esc(scheduleText)+'</span>':expWindow?'<span>观察期 '+esc(expWindow)+'</span>':'';
     return '<div class="v-heading">'+crumb+'<div class="v-line"><div class="v-title"><h1>'+esc(row.title)+'</h1>'+status(row)+'</div>'+
       '<div class="v-tools">'+tools+(!readOnly(row)?btn('edit',icon('pencil')+' 编辑需求'):'')+'</div></div>'+
       '<div class="v-meta"><span>'+esc(row.priority)+'</span><span>'+esc(row.cat)+'</span><span>负责人 '+esc(demandOwnerText(row))+'</span><span>研发 '+esc((row.engineers||[]).map(assignmentDisplay).join('、')||'待分配')+'</span>'+
-      (row.visibility==='private'?'<span>仅自己可见</span>':'')+'</div></div>'+
+      scheduleChip+(row.visibility==='private'?'<span>仅自己可见</span>':'')+'</div></div>'+
       '<nav class="v-tabs" aria-label="项目导航">'+Object.entries(sections).map(([key,name])=>
         '<a href="'+path(row,key)+'" aria-label="'+name+'" '+(key===page?'aria-current="page"':'')+'><span>'+name+'</span>'+
         '<span class="v-compact">'+compact[key]+'</span></a>').join('')+'</nav>';
@@ -1135,10 +1140,35 @@ globalThis.ProjectSpace=(()=>{
   function experiment(row,analysis=false){
     const linked=hasLinkedExperiment(row),stage=activeSegment(row);
     const report=linked&&!row.archived?'<button class="v-link" data-experiment-link="'+row.id+'" data-run="'+stage.number+'">查看完整报告</button>':'';
+    const exploreShortcut=analysis&&linked&&Boolean(globalThis.ProjectWriter?.explorerSlot?.(row))?btn('open-explorer','联动筛选与周报'):'';
     const write=analysis&&linked&&!readOnly(row)?btn('analysis',icon('pencil')+' 写实验分析'):'';
-    return '<section class="v-card v-data" data-v-result-for="'+row.id+'">'+heading('实验表现','<div class="v-tools">'+report+write+'</div>')+
+    const contextBar=analysis&&linked?(()=>{
+      const armList=typeof knownArms==='function'?knownArms(stage):(stage.experimentArms||[]);
+      const shares=armList.map(a=>a.share!==null&&a.share!==undefined&&a.share!==''&&Number.isFinite(Number(a.share))?Number(a.share):null);
+      const arms=armList.map((a,idx)=>{
+        const s=shares[idx];
+        const roleLabel=a.role==='control'?'对照 ':'实验 ';
+        const name=a.name||(a.role==='control'?'对照组':'实验组');
+        const sid=a.sid||'待分配';
+        const shareText=s!==null?'计划 '+s+'%':'计划未填';
+        return roleLabel+name+'（'+sid+' · '+shareText+'）';
+      }).join(' / ');
+      const splitNote=!armList.length?'':
+        shares.some(s=>s===null)?' · 计划分流未知（不代表实际入组）':
+        (new Set(shares).size>1||shares.some(s=>s<=0))?' · 不等分流（计划比例不代表实际入组）':
+        ' · 计划分流不代表实际入组';
+      const activeDocs=(globalThis.ProjectWriter?.docs?.(row)||[]).filter(d=>!d.archived);
+      const planDoc=activeDocs.find(d=>d.kind==='方案')||activeDocs[0];
+      const extPrd=typeof safeHttpUrl==='function'?safeHttpUrl(row.prdUrl):'';
+      const docLinks=[
+        planDoc?link(path(row,'docs',planDoc.id),'查看方案 · '+esc(planDoc.title)+' v'+planDoc.version):'',
+        extPrd?'<a class="v-link" href="'+esc(extPrd)+'" target="_blank" rel="noopener noreferrer">外部 PRD ↗</a>':''
+      ].filter(Boolean).join('');
+      return (arms||docLinks)?'<div class="v-exp-context">'+(arms?'<small class="v-exp-arms">分组配置：'+esc(arms+splitNote)+'</small>':'')+(docLinks?'<div class="v-tools">'+docLinks+'</div>':'')+'</div>':'';
+    })():'';
+    return '<section class="v-card v-data" data-v-result-for="'+row.id+'">'+heading('实验表现','<div class="v-tools">'+report+exploreShortcut+write+'</div>')+
       (linked?'<div class="v-meta"><span>第 '+stage.number+' 段</span>'+(stage.start?'<span>SID 切换 '+esc(stage.start)+'</span>':'')+'<span>主指标 '+esc(demandProfile(row).metricLabel)+'</span><span>'+esc(demandPlacementLabel(row))+'</span></div>'+
-        poolExperimentResult(row,currentExperimentReadouts(row),companyId,true)+(!analysis?'<div data-va-waiting hidden></div>':'')+(demoMode?demoRefillButton(row,stage):''):
+        contextBar+poolExperimentResult(row,currentExperimentReadouts(row),companyId,true)+(!analysis?'<div data-va-waiting hidden></div>':'')+(demoMode?demoRefillButton(row,stage):''):
         empty('尚未关联实验','可以先写方案或记录跟进，准备好后再配置实验。'))+'</section>';
   }
   function overview(row,info){
@@ -1161,11 +1191,11 @@ globalThis.ProjectSpace=(()=>{
         link(path(row,'history'),'项目脉络')+'</div>')+
       '<div data-v-feed aria-busy="true"><small>正在核对最近记录…</small></div></section></div>'+
       '<div class="v-stack vm-side">'+MemoryPanel.compose(row)+
+      '<section class="v-card" data-vw-project="'+row.id+'">'+heading('项目文档',link(path(row,'docs'),'全部文档'))+
+      ProjectWriter.recent(row,true)+'<div data-vw-review></div></section>'+
       '<section class="v-card">'+heading('项目概述')+
       '<p class="v-copy">'+esc(row.demandSummary||row.desc||'暂无需求概述')+'</p><dl class="v-facts">'+
-      [['目标',row.metric||'未填写'],['研发排期',[row.planStart,row.planEnd].filter(Boolean).join(' 至 ')||'待排期'],['更新于',stamp(row.updated)]].map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl></section>'+
-      '<section class="v-card" data-vw-project="'+row.id+'">'+heading('项目文档',link(path(row,'docs'),'全部文档'))+
-      ProjectWriter.recent(row)+'<div data-vw-review></div></section></div></div>';
+      [['目标',row.metric||'未填写'],['研发排期',[row.planStart,row.planEnd].filter(Boolean).join(' 至 ')||'待排期'],['更新于',stamp(row.updated)]].map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl></section></div></div>';
   }
   function body(row,page,id,version){
     if(page==='memory')return MemoryPanel.page(row);
@@ -1329,6 +1359,21 @@ globalThis.ProjectSpace=(()=>{
       results();
       if(b.dataset.v2==='all-matches')$('#project-space .v-table-row .v-name')?.focus();
     }
+    if(b.dataset.v2==='origin-back'&&globalThis.__flowOriginReturn){
+      window.location.hash=globalThis.__flowOriginReturn.hash;
+      return;
+    }
+    if(b.dataset.v2==='open-explorer'){
+      const box=$('#project-space [data-ws-explorer]');
+      if(box){
+        box.open=true;
+        (globalThis.requestAnimationFrame||queueMicrotask)(()=>{
+          box.scrollIntoView?.({block:'start',behavior:'instant'});
+          box.querySelector('[data-we-chat-input]')?.focus({preventScroll:true});
+        });
+      }
+      return;
+    }
     if(b.dataset.v2==='recent')return openRecent(b);
     if(b.dataset.v2==='pool')window.location.hash='#demands';
     if(b.dataset.v2==='refill'&&active&&demoMode&&toggleDemoRefill(active,activeSegment(active))){
@@ -1349,11 +1394,13 @@ globalThis.ProjectSpace=(()=>{
   });
   document.addEventListener('change',e=>{
     if(e.target.matches?.('[data-v-switch]')){
+      globalThis.__flowOriginReturn=null;
       const [,,page]=route(window.location.hash);
       window.location.hash=path({id:e.target.value},page||'overview');
     }
   });
   globalThis.addEventListener?.('pagehide',()=>{
+    globalThis.__flowOriginReturn=null;
     expandedKey=null;expandedDir.clear();expandedRecent.clear();
     clearTransient();
   });

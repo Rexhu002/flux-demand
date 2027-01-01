@@ -59,6 +59,9 @@ function memberExternalSummary(row,company,expanded=false){
 }
 function memberPoolExperiment(row,company){
   if(!row.segment||typeof poolExperimentResult!=='function')return '';
+  if(!row.experimentReadout&&row.latestDay){
+    return '<div class="pool-experiment-result"><span class="pool-experiment-pending">工作区最近出数 '+esc(row.latestDay)+'</span></div>';
+  }
   const readings=row.experimentReadout?currentExperimentReadouts(row.experimentReadout):[];
   return poolExperimentResult(row,readings,company);
 }

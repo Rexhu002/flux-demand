@@ -184,10 +184,11 @@ function renderDeskInspector(item){
     (row.collected?'<p>实际回收日期 · '+esc(row.collected)+'</p>':'')+
     '<button type="button" class="outline" data-recovery-action data-experiment-settings="'+row.id+'">'+(recent?'更新回收记录':'记录回收决策')+'</button></section>';
   const scope=[reading?.placement,reading?.sid?'SID '+reading.controlSid+' / '+reading.sid:''].filter(Boolean).join(' · ');
+  const enterProject=typeof projectEdition!=='undefined'&&projectEdition?'<button type="button" class="outline" data-id="'+row.id+'">进入项目空间</button>':'';
   panel.innerHTML='<header><div class="inspect-heading"><span class="code">AD-'+row.id+' · '+esc(row.experimentId||'未填实验编号')+'</span><button type="button" class="glance-open" data-experiment-link="'+row.id+'"'+homeReportAttrs(reading)+'>查看实验明细</button></div><div class="record-title-line"><h2>'+esc(row.title)+'</h2>'+pill(row.state,states,stateColors)+'</div>'+(scope?'<p>'+esc(scope)+'</p>':'')+'</header>'+
     '<div class="desk-tabs" role="group" aria-label="实验详情">'+tabs+'</div>'+
     (deskTab==='evidence'?deskEvidence(row,reading,item.pendingSid):decision)+
-    '<footer>'+adjustGroupButton(row)+assistantReminderButton(row,reading)+'</footer>';
+    '<footer>'+enterProject+adjustGroupButton(row)+assistantReminderButton(row,reading)+'</footer>';
 }
 function glanceComparison(demands,counts){
   const entries=[];

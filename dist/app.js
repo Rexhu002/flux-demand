@@ -416,7 +416,9 @@ function toast(msg,action){
   }:null;
   resume();
 }
+let dialogTriggerEl=null;
 function openDialog(html){
+  if(!dialog.open)dialogTriggerEl=typeof document.activeElement?.focus==='function'?document.activeElement:null;
   const fromDemand=dialog.open&&dialog.querySelector('.request-detail')&&/<form id="(?:reqform|experiment-settings|sid-form|feedback-form|report-reference-form)"/.test(html);
   if(fromDemand)dialog.dataset.returnDemand=String(activeId);else delete dialog.dataset.returnDemand;
   dialog.innerHTML=html;
@@ -500,6 +502,12 @@ dialog.addEventListener('keydown',event=>{
   leaveWorkbenchDialog();
 });
 dialog.addEventListener('cancel',event=>{if(!discardDemandChanges()||returnToDemand())event.preventDefault();});
+dialog.addEventListener('close',()=>{
+  const target=dialogTriggerEl;dialogTriggerEl=null;
+  if(target?.isConnected&&(!document.activeElement||document.activeElement===document.body||dialog.contains?.(document.activeElement))){
+    (globalThis.requestAnimationFrame||queueMicrotask)(()=>{if(!dialog.open&&target.isConnected&&(!document.activeElement||document.activeElement===document.body))target.focus({preventScroll:true});});
+  }
+});
 function dhead(title,recordTitle,state){
   const name=esc(recordTitle||title),heading='<h2 id="dialog-title" title="'+name+'">'+name+'</h2>';
   const line=state?'<div class="record-title-line">'+heading+pill(state,states,stateColors)+'</div>':heading;
@@ -776,6 +784,7 @@ document.addEventListener('click',async e=>{
   if(e.target.closest('a.pool-prd-link,.pool-placement-trigger,.pool-placement-menu'))return;
   const b=e.target.closest('button,[data-id],#scrim');if(!b)return;let d=b.dataset;if(b.id==='menu'||b.id==='scrim'){document.body.classList.toggle('navopen');return}if(d.shift){moveMonth(Number(d.shift));return}if(b.id==='gcurrent'){ganttMonth=reportToday().slice(0,7);draw();return}if('toggleDemandStages' in d){demandStagesExpanded=!demandStagesExpanded;$('#metrics').innerHTML=demandCards(overviewRows());$('#metrics [data-toggle-demand-stages]').focus({preventScroll:true});return}
   if(d.nav){
+    globalThis.__flowOriginReturn=null;
     const entering=view.nav!==d.nav;
     if('homeRevenue' in d){
       const yesterday=revDay(reportToday(),-1);
@@ -789,6 +798,15 @@ document.addEventListener('click',async e=>{
     if(entering&&d.nav==='实验数据'&&selectedExperiment)recordUsage('experiment.view',selectedExperiment);
   }else if('metric' in d){view.status=!d.metric?[]:view.status.includes(d.metric)?view.status.filter(s=>s!==d.metric):[...view.status,d.metric];view.page=1;render();document.querySelector('#metrics [data-metric="'+d.metric+'"]').focus({preventScroll:true})}else if(d.layout){view.layout=d.layout;draw()}else if(d.page){view.page=Number(d.page);draw()}else if(d.id){
     if(projectEdition&&!d.track&&!dialog.open&&b.closest('#request-pool,#home-projects,#home-space')){
+      if(view.nav==='首页'||view.nav==='需求空间'){
+        globalThis.__flowOriginReturn={
+          nav:view.nav,
+          hash:view.nav==='首页'?'#home':'#demands',
+          scrollY:window.scrollY||0,
+          rowId:Number(d.id),
+          userKey:typeof ProjectSpace?.userKey==='function'?ProjectSpace.userKey():''
+        };
+      }
       window.location.hash=ProjectSpace.path({id:Number(d.id)});return;
     }
     details(Number(d.id));if(d.track)showGanttPeriod(Number(d.id),d.track)}else if('close' in d){leaveWorkbenchDialog()}else if(b.id==='create'||b.hasAttribute('data-glance-create')){form()}else if(b.id==='edit'){form(rows.find(r=>r.id===activeId))}else if(b.id==='archive'){let r=rows.find(x=>x.id===activeId),now=new Date().toISOString();let next={...r,archived:!r.archived,updated:now,logs:[...r.logs,{at:now,text:r.archived?'恢复到需求池':'归档需求'}]};if(await save(rows.map(x=>x.id===r.id?next:x))){dialog.close();render();toast(next.archived?'需求已归档':'需求已恢复')}}else if(b.id==='export'){exportRows()}});
@@ -812,7 +830,21 @@ window.addEventListener('hashchange',()=>{
     document.body.classList.remove('navopen');view.nav=next;render();
     window.scrollTo?.({top:0,behavior:'instant'});return;
   }
+  const origin=globalThis.__flowOriginReturn;
+  const restoreOrigin=origin&&origin.nav===next&&origin.userKey===(typeof ProjectSpace?.userKey==='function'?ProjectSpace.userKey():'');
+  if(restoreOrigin)globalThis.__flowOriginReturn=null;
   if(next!==view.nav){view.nav=next;document.body.classList.remove('navopen');render();}
   else if(next==='设置'&&workspaceState)renderCompanyPage();
   else if(next==='需求空间'||next==='实验数据'||next==='数据管理')render();
+  if(restoreOrigin){
+    window.scrollTo?.({top:origin.scrollY,behavior:'instant'});
+    (globalThis.requestAnimationFrame||queueMicrotask)(()=>{
+      window.scrollTo?.({top:origin.scrollY,behavior:'instant'});
+      const sel=next==='首页'?
+        `#home-inspector [data-id="${origin.rowId}"],#demand-glance button[data-id="${origin.rowId}"],#demand-glance [data-glance-demand="${origin.rowId}"] [data-desk-select]`:
+        `#request-pool button[data-id="${origin.rowId}"]`;
+      const target=document.querySelector(sel);
+      if(target&&target.getClientRects?.().length)target.focus({preventScroll:true});
+    });
+  }
 });
