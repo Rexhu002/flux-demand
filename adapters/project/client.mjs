@@ -198,6 +198,7 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
       throw Error('请核对流策版本与项目线索证据');
     return result;
   };
+  const receiptId=r=>typeof r==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(r);
   async function compareLeads(id,filters={}){
     const bad=()=>{throw Error('请核对线索问题、回执编号和完整日期范围。');};
     if(!filters||typeof filters!=='object'||Array.isArray(filters)||
@@ -206,7 +207,7 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
     const date=s=>typeof s==='string'&&/^\d{4}-\d\d-\d\d$/.test(s);
     if(question!==undefined&&(typeof question!=='string'||!/^[\w.:-]{1,100}$/.test(question))||
       receipts!==undefined&&(!Array.isArray(receipts)||receipts.length!==2||receipts[0]===receipts[1]||
-        !receipts.every(r=>typeof r==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(r)))||
+        !receipts.every(receiptId))||
       (start!==undefined||through!==undefined)&&(!date(start)||!date(through)||start>through)||
       !Array.isArray(excluded)||excluded.length>31||!excluded.every(date)||new Set(excluded).size!==excluded.length)bad();
     const r=await api('analysis-results',{view:'lead-comparison',demandId:requireId(id),...(question?{question}:{}),
@@ -230,6 +231,121 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
       !ready&&(!['waiting','choose','not_comparable','needs_review'].includes(r.state)||r.original||r.exploration))
       throw Error('两路结果与当前请求不一致，请重新核对。');
     return r;
+  }
+  const pathStates=new Set(['unknown','unregistered','changed','invalid','incompatible','shared','same_route','same_provider','declared_separate']);
+  const checkOrder=['different','not_comparable','needs_review','missing_base','choose','waiting','matched'];
+  // A change is historical context only. Never advertise it as today's
+  // usable pair or accept a pointer to a different active source.
+  function validChange({recentChange:c,original,sources,state}){
+    if(c===undefined)return true;
+    if(!c||!original||![0,1].includes(c.sourceIndex)||typeof c.message!=='string')return false;
+    if(c.kind==='unavailable')return typeof c.reason==='string'&&!!c.reason&&
+      Object.keys(c).every(k=>['kind','message','sourceIndex','reason','mismatch'].includes(k));
+    const expected=c.previousState==='different'&&state==='matched'?'aligned':
+      c.previousState==='matched'&&state==='different'?'diverged':'revised';
+    const {firstChange:d,examplePair:p}=c;
+    const percent=n=>n===null||Number.isFinite(n);
+    return c.kind===expected&&Number.isFinite(Date.parse(c.previousAt))&&Number.isFinite(Date.parse(c.at))&&
+      ['matched','different','missing_base'].includes(c.previousState)&&c.currentState===state&&
+      c.receipt===sources[c.sourceIndex].receipt&&receiptId(c.previousReceipt)&&receiptId(c.peerReceiptAtChange)&&
+      new Set([c.previousReceipt,c.receipt,c.peerReceiptAtChange]).size===3&&
+      typeof c.skippedRepeat==='boolean'&&c.skippedRepeat===(c.peerReceiptAtChange!==sources[1-c.sourceIndex].receipt)&&
+      !sources.some(s=>s.receipt===c.previousReceipt)&&Number.isInteger(c.changedValues)&&c.changedValues>0&&
+      typeof d?.date==='string'&&/^\d{4}-\d\d-\d\d$/.test(d.date)&&Number.isFinite(Date.parse(d.date))&&
+      new Date(d.date).toISOString().startsWith(d.date)&&d.date>=original.startDate&&d.date<=original.endDate&&
+      Array.isArray(original.excludedDates)&&!original.excludedDates.includes(d.date)&&
+      ['valid','deep','spend'].includes(d.field)&&Number.isFinite(d.from)&&Number.isFinite(d.to)&&
+      d.from>=0&&d.to>=0&&d.from!==d.to&&d.delta===d.to-d.from&&
+      !!p?.control&&!!p.treatment&&p.control!==p.treatment&&[p.control,p.treatment].includes(d.armId)&&
+      percent(p.beforePct)&&percent(p.afterPct);
+  }
+  const leadChecks=(id,options)=>readCheckPage(id,options);
+  async function readCheckPage(id,options={},withIndex=false,span=1){
+    if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['page','revision'].includes(k)))
+      throw Error('仅支持按本段原始回执分页核对');
+    const {page=1,revision}=options;
+    if(!Number.isInteger(page)||page<1||page>999999)throw Error('请核对问题清单页码');
+    checkRevision(page,revision);
+    const r=await api('analysis-results',{view:'lead-checks',demandId:requireId(id),page,
+      ...(span===4?{span}:{}),...(withIndex?{withIndex:1}:{}),...(revision?{revision}:{})});
+    const invalid=()=>{throw Error('问题清单与本次读取不符，请重新核对。');};
+    if(r.schemaVersion!==1||r.company!==company||r.demandId!==id||r.view!=='lead-checks'||r.method!=='ordinary'||
+      r.requiresHumanDecision!==true||!Number.isSafeInteger(r.segment)||r.segment<1||!r.demandVersion||r.page!==page||
+      !/^[a-f0-9]{64}$/.test(r.revision)||revision&&revision!==r.revision||!Number.isSafeInteger(r.total)||r.total<0||
+      r.state!==(r.total?'available':'no_visible_evidence')||r.span!==(span===4?span:undefined)||
+      r.next!==(r.total>8*(page+span-1)?page+span:null)||
+      !Array.isArray(r.items)||r.items.length!==Math.max(0,Math.min(8*span,r.total-8*(page-1))))invalid();
+    const seen=new Set();
+    for(const item of r.items){
+      const q=item?.question?.id;
+      if(typeof q!=='string'||!/^[\w.:-]{1,100}$/.test(q)||seen.has(q)||!checkOrder.includes(item.state))invalid();
+      seen.add(q);
+      const {sourceCount:n,sources,state,lineage,original}=item;
+      if(!Number.isSafeInteger(n)||n<1||!Array.isArray(sources)||sources.length!==(n>2?0:n)||
+        sources.some(s=>!receiptId(s?.receipt))||new Set(sources.map(s=>s.receipt)).size!==sources.length||
+        (n>2)!==(state==='choose')||n===1&&state!=='waiting'||n===2&&(lineage?.independence!=='unknown'||
+          !pathStates.has(lineage.check?.state??'unknown'))||
+        (['matched','different','missing_base'].includes(state)?
+          n!==2||!original?.pairedDays||!original.examplePair||(state==='different')!==(original.changeCount>0):original!==undefined)||
+        !validChange(item))invalid();
+    }
+    return r;
+  }
+
+  const checksChanged=()=>{throw Object.assign(Error('项目或分析问题有变化，请重新接续'),{status:409});};
+  // Bound the first turn. A continuation uses the checks revision, never
+  // the project memory revision. A later correction invalidates all pages.
+  async function includeLeadChecks(id,current){
+    if(current.projectState!=='实验中'||!current.segment)return {...current,leadChecks:{state:'inactive'}};
+    let first;
+    try{first=await leadChecks(id);}
+    catch(e){
+      if(e.status!==403&&e.status!==422)throw e;
+      // Earlier hosts check the grant before recognizing a view, so a 403
+      // alone does not mean this app should request additional permission.
+      const c=await api('capabilities');
+      if(c.schemaVersion!==1||c.canDecide!==false||!Array.isArray(c.actions)||c.features?.leadChecks)throw e;
+      const state=c.actions.includes('project.analysis.read')?'unsupported':'missing_grant';
+      const fresh=checkResume(await memoryPage('resume',id,{revision:current.revision}));
+      return {...fresh,leadChecks:{state}};
+    }
+    const summary=await checkBatch(id,current,first);
+    // The shared notes, segment and project must still be the ones we
+    // started with. Recheck the short header, without forwarding note text.
+    const end=await api('projects/'+id+'/resume',{exchange:1,revision:current.revision});
+    if(end.schemaVersion!==1||end.company!==company||end.demandId!==id||end.view!=='exchange'||end.scope!=='current_shared'||
+      end.revision!==current.revision||end.segment!==current.segment||end.demandVersion!==current.demandVersion)checksChanged();
+    return {...current,leadChecks:summary};
+  }
+  // Only an explicit scan goes beyond the four pages shared by resume and
+  // handoff. Each request pins the original version and uses ordinary page
+  // numbers, even when the server returns four pages at once.
+  async function checkBatch(id,current,first,scan=false){
+    const {revision,total,state,span=1}=first,items=[],counts={},pathCounts={},changeCounts={};
+    let part=first;
+    for(let calls=1;;calls++){
+      if(part.demandVersion!==current.demandVersion||part.segment!==current.segment||part.total!==total)checksChanged();
+      if(scan)items.push(...part.items.map((item,i)=>({...item,page:part.page+Math.floor(i/8)})));
+      else items.push(...part.items);
+      if(!part.next||calls===(scan?32:4))break;
+      part=await readCheckPage(id,{page:part.next,revision},false,span);
+    }
+    if(new Set(items.map(i=>i.question.id)).size!==items.length)checksChanged();
+    // A matching number can come from the same underlying job. Report
+    // registration separately, and only for actual pairs.
+    for(const {state,sourceCount,lineage,recentChange} of items){
+      if(recentChange)changeCounts[recentChange.kind]=(changeCounts[recentChange.kind]||0)+1;
+      counts[state]=(counts[state]||0)+1;
+      if(sourceCount===2){
+        const path=lineage.check?.state??'unknown';
+        pathCounts[path]=(pathCounts[path]||0)+1;
+      }
+    }
+    const updated=i=>Number(!!i.recentChange?.firstChange);
+    items.sort((a,b)=>checkOrder.indexOf(a.state)-checkOrder.indexOf(b.state)||
+      (b.original?.oppositePairs||0)-(a.original?.oppositePairs||0)||updated(b)-updated(a));
+    return {state,method:first.method,revision,total,checked:items.length,counts,pathCounts,changeCounts,independence:'unknown',
+      partial:!!part.next,next:part.next,items,requiresHumanDecision:true};
   }
   const context=async id=>api('projects/'+requireId(id)+'/context');
   async function referenced(route,id,thread,version){
@@ -284,9 +400,11 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
     if(r.total===r.items.length&&reviews)throw Error('需复核记录数不匹配');
     return r;
   }
-  async function resume(id,{page=1,revision,includePrevious=false}={}){
+  async function resume(id,{page=1,revision,includePrevious=false,includeChecks=false}={}){
+    if(typeof includeChecks!=='boolean'||includeChecks&&(page!==1||includePrevious))throw Error('本段数据核对请从接续首页单独读取');
     if(typeof includePrevious!=='boolean'||includePrevious&&page!==1)throw Error('仅可在接续首页附上前期经验');
     const current=checkResume(await memoryPage('resume',id,{page,revision}));
+    if(includeChecks)return includeLeadChecks(id,current);
     if(!includePrevious||current.previous!=='available')return current;
     // A prior project is context only. Never merge its facts into this
     // segment. Recheck the current snapshot after the independent read.
@@ -419,11 +537,22 @@ export function projectClient({url,company,token,reviewReader},send=fetch){
   const captureStatus=async(id,ref)=>(await capture()).status(requireId(id),ref);
   const client={prepareCapture,submitCapture,captureStatus,recordMaterial,capabilities:()=>api('capabilities'),projectPage,projects,context,note,decisions,resume,correctionPreview,lineage,handover,citations,impact,references,referenceChecks,readReview,reviewLeads,reviewMaterials,reviewTrace,reviewBrief,reviewBriefAll,decisionReview,questions,question,attention,attentionBatch,history,evidence,analysis,observation,propose};
   // Keep the basic two-file client usable without the optional tools.
-  async function handoff(id,options={}){
-    const {readHandoff}=await import('./handoff.mjs');
-    return readHandoff({api,compareLeads},requireId(id),base.origin,company,options);
+  async function readerModule(name){
+    try{return await (name==='handoff.mjs'?import('./handoff.mjs'):import('./lead-scan.mjs'));}
+    catch(error){
+      if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;
+      throw Object.assign(Error('本地缺少配套文件，请把同版本的 '+name+' 放在 client.mjs 旁再试。'),
+        {cliCode:'MISSING_READER_MODULE'});
+    }
   }
-  return {...client,compareLeads,handoff,async reviewChanges(checkpoint){
+  async function handoff(id,options={}){
+    const {readHandoff}=await readerModule('handoff.mjs');
+    return readHandoff({api,compareLeads,readCheckPage,checkBatch},requireId(id),base.origin,company,options);
+  }
+  return {...client,compareLeads,leadChecks,handoff,async leadChecksAll(id,options){
+    const {scanLeadChecks}=await readerModule('lead-scan.mjs');
+    return scanLeadChecks({api,readCheckPage,checkBatch},requireId(id),options);
+  },async reviewChanges(checkpoint){
     const {reviewChanges}=await import('./review-changes.mjs');
     return reviewChanges(client,base.origin,company,token,checkpoint);
   },async reviewDaily(checkpoint){

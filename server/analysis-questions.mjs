@@ -1,5 +1,5 @@
 import '../dist/brief-metrics.js';
-import {compareLeadSources} from './lead-comparison.mjs';
+import {compareLeadSources,readLeadChecks} from './lead-comparison.mjs';
 import {revisionAudience} from './project-revisions.mjs';
 import {leadPlanSQL,leadReview} from './lead-review.mjs';
 // A question is scoped to one grant, segment, method and explicit question
@@ -280,7 +280,7 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
 
   return async function results(ctx,params){
     const view=params.get('view'),batch=params.has('ids'),attention=view==='attention',
-      compare=view==='lead-comparison',current=attention||compare,
+      checks=view==='lead-checks',compare=checks||view==='lead-comparison',current=attention||compare,
       byQuestion=view==='questions'||current,history=view==='history',
       selected=view==='questions'&&!batch&&params.has('receipt');
     const {service,company}=ctx;
@@ -303,10 +303,17 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
     const brief=view==='questions'&&(batch||draftPage);
     const order=params.get('metricOrder')?.split(',');
     if(order&&(!brief||!globalThis.FlowBriefMetrics.valid(order)))bad();
-    const page=options(params,compare?['view','demandId','question','receipts','exclude','start','through']:[...(view?['view']:[]),...(batch?['ids']:['demandId','page']),
+    const withIndex=checks&&params.has('withIndex');
+    if(withIndex&&!service?.actions.includes('project.resume.read'))denied();
+    const expanded=checks&&params.has('span');
+    if(expanded&&!service)denied();
+    const page=options(params,checks?['view','demandId','page','revision','withIndex','span']:
+      compare?['view','demandId','question','receipts','exclude','start','through']:[...(view?['view']:[]),...(batch?['ids']:['demandId','page']),
       ...(draftPage?['projection']:[]),
       ...(attention?['page','revision']:[]),...(attention&&batch&&service?['verify']:[]),
       ...(order?['metricOrder']:[]),...(history?['focus','receipt']:selected?['receipt']:[])]);
+    if(withIndex&&(params.get('withIndex')!=='1'||page!==1))bad();
+    if(expanded&&(params.get('span')!=='4'||withIndex))bad();
     const ids=batch?params.get('ids').split(','):[params.get('demandId')];
     if(!ids.length||ids.length>20||!ids.every(agentId)||new Set(ids).size!==ids.length)bad();
     const focus=params.get('focus'),receipt=params.get('receipt');
@@ -342,6 +349,7 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
         AND c.generation=json_extract(j.value,'$[1]') AND c.fingerprint=json_extract(j.value,'$[3]') AND c.enabled=1
     ), allowed AS (
       SELECT p.seq,p.demand,p.receipt,p.superseded,p.generated_at${byQuestion?','+topic+' topic':''}${paged?',p.connector,p.generation':''}
+      ${checks?",(json_type(p.payload,'$.leadDays') IS 'array' OR json_type(p.payload,'$.leadPathStamp') IS 'text') eligible":''}
       -- Start with distinct visible projects even when many providers have
       -- grants. Keep SQLite from scanning all companies or re-reading a
       -- project's receipt history once per provider.
@@ -353,8 +361,12 @@ export function projectAnalysisReader({agentReply,agentMissing,agentConflict,age
       WHERE p.payload IS NOT NULL ${byQuestion||batch?'AND p.superseded=0':''}${current?' AND p.segment=g.segment':''}
     )`;
     const accessArgs=[...base.args,JSON.stringify(ids),JSON.stringify(grants),company];
-    if(compare)return agentReply(await compareLeadSources(ctx.db,{company,apps:ctx.apps,id:ids[0],params,access,args:accessArgs,status,
-      bad,conflict:agentConflict,missing:agentMissing}));
+    if(compare){
+      const read=checks?readLeadChecks:compareLeadSources;
+      return agentReply(await read(ctx.db,{company,apps:ctx.apps,id:ids[0],params,access,args:accessArgs,status,
+        page,withIndex,expanded,audience:revisionAudience(ctx),priorStatus:checks?analysisShape('prior').status:null,
+        bad,conflict:agentConflict,missing:agentMissing}));
+    }
     if(attention)return attentionPage(ctx,params,out,ids,access,accessArgs,offset,size);
     // Only the person allowed to manage these connectors may learn about a
     // stopped source. An empty list, missing registration or stale grant is

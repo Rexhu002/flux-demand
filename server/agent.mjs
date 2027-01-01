@@ -445,7 +445,13 @@ export async function agentApi(request,db,env,account=null){
       try{body=JSON.parse(text);}catch{agentFail(400,'无效的 JSON');}
       if(!body)agentFail(400,'缺少请求内容');
     }
-    if(!post&&route==='capabilities')return agentReply({schemaVersion:1,actions:agentPermissions(ctx),confirmVia:['workspace'],canDecide:!!account});
+    if(!post&&route==='capabilities'){
+      const actions=agentPermissions(ctx);
+      return agentReply({schemaVersion:1,actions,confirmVia:['workspace'],canDecide:!!account,
+        ...(ctx.service&&actions.includes('project.analysis.read')?{
+          features:{leadChecks:true,leadCheckScan:true,...(actions.includes('project.resume.read')?{checkHandoff:true}:{})}
+        }:{})});
+    }
     if(route==='projects'||route.startsWith('projects/')||route==='analysis-results')
       return await agentProjects.handle(ctx,route,body,url.searchParams);
     if(route==='observations'||route.startsWith('observations/'))

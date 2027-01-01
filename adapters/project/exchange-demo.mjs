@@ -9,10 +9,10 @@ import {projectClient} from './client.mjs';
 
 const cli=fileURLToPath(new URL('./cli.mjs',import.meta.url));
 const company='default',id='1001',question='daily-quality';
-function read(url,token,args,packet){
+function read(url,token,args,packet,command='handoff'){
   return new Promise((resolve,reject)=>{
     const env={LOCAL_FLOWDESK_URL:url,LOCAL_FLOWDESK_COMPANY:company,LOCAL_FLOWDESK_TOKEN:token};
-    const child=execFile(process.execPath,[cli,'handoff',id,...args],{env,timeout:20000},(err,out,stderr)=>{
+    const child=execFile(process.execPath,[cli,command,id,...args],{env,timeout:20000},(err,out,stderr)=>{
       try{
         if(err)return reject(Object.assign(Error('双端核对未完成'),{code:JSON.parse(stderr).code}));
         resolve(JSON.parse(out));
@@ -88,10 +88,32 @@ export async function exchangeDemo(rehearse){
     decisionIndex:true,resumeIndex:true};
   await rehearse(async({url,apps,client,owner})=>{
     const packet=()=>read(url,apps.evidenceReader,['--question',question]);
+    const all=()=>read(url,apps.evidenceReader,['--checks']);
     const verify=expected=>read(url,peer.token,['--verify'],expected);
     const other=projectClient({url,company,token:peer.token});
     const receipts=await Promise.all([produce(url,agent),produce(url,code)]);
-    const base=await other.compareLeads(id,{question,receipts});
+    // The second host knows only the project id. It discovers the question
+    // and both receipts without a model, a transferred file or peer token.
+    const resume=()=>read(url,peer.token,['--checks'],undefined,'resume');
+    const scan=(...args)=>read(url,peer.token,['--all',...args],undefined,'lead-checks');
+    const directory=await read(url,apps.evidenceReader,[],undefined,'lead-checks');
+    const discovered=(await resume()).leadChecks;
+    assert.deepEqual(discovered.items,directory.items);
+    assert.notEqual(discovered.revision,directory.revision);
+    assert.equal(discovered.checked,1);assert.equal(discovered.partial,false);
+    const [issue]=discovered.items;
+    const report=await scan('1',discovered.revision);
+    assert.deepEqual(report.items,[{...issue,page:1}]);
+    assert.deepEqual(report.locations.opposite,{count:1,pages:[1]});
+    assert.match(report.message,/Agent 查询 24 条、固定代码 32 条/);
+    assert.match(report.message,/Agent 查询 \+3\.09%、固定代码 -5\.50%/);
+    assert.equal(report.independence,'unknown');
+    console.log('PASS 按项目定位分歧。'+report.message);
+    assert.equal(issue.question.id,question);assert.equal(issue.state,'different');
+    const pins=issue.sources.map(s=>s.receipt);
+    assert.deepEqual(new Set(pins),new Set(receipts));
+    const base=await other.compareLeads(id,{question:issue.question.id,receipts:pins});
+    assert.deepEqual(issue.original.firstChange,base.original.changes[0]);
     const {changes,pairs}=base.original;
     assert.equal(changes.length,1);assert.equal(changes[0].field,'valid');
     assert.deepEqual([changes[0].left,changes[0].right],[24,32]);
@@ -121,16 +143,54 @@ export async function exchangeDemo(rehearse){
     const update=await verify(initial);
     assert.equal(update.state,'changed');assert.deepEqual(update.differences,['memory']);
     const current=await packet();
+    const every=await all();
+    assert.equal(every.analysis,null);assert.equal(every.checks.total,1);
+    assert.deepEqual(every.checks.counts,{different:1});
+    const whole=await verify(every);
+    assert.equal(whole.state,'same_view');
+    assert.match(whole.message,/1 题有差异/);
+    assert.deepEqual(whole.current.checks.pathCounts,{declared_separate:1});
+    for(const term of [question,risk,changes[0].date,...receipts,discovered.revision,apps.evidenceReader,peer.token])
+      assert.equal(JSON.stringify([every,whole]).includes(term),false,'核对单不能携带问题编号、正文、回执、日期、游标或令牌');
     const shared=await verify(current);
     assert.equal(shared.state,'same_view');
     assert.match(shared.message,/两路取数有差异/);
-    const view=await other.resume(id);
+    const view=await resume();
+    assert.deepEqual(view.leadChecks.items,discovered.items);
+    console.log('PASS 仅用项目编号找回当前问题与两条回执，跨端共享短句与原始差异可同时核实。');
     assert.equal(view.items.length,1);assert.equal(view.items[0].text,'复查中间日八条线索的入库时间');
     assert.equal(view.items[0].generated,true);
     assert.equal((await other.handoff(id,{expected:update.current})).state,'same_reader');
     console.log('PASS 两个独立读端看见同一份已收录假设，未带入忽略项。取数结果仍有差异。');
 
-    await produce(url,agent,true);
+    const revised=await produce(url,agent,true);
+    await assert.rejects(other.leadChecks(id,{revision:discovered.revision}),{status:409});
+    const again=await resume();
+    assert.deepEqual(again.items,view.items);
+    assert.deepEqual(again.leadChecks.counts,{matched:1});
+    assert.deepEqual(again.leadChecks.changeCounts,{aligned:1});
+    const {recentChange:change,lineage}=again.leadChecks.items[0];
+    assert.equal(lineage.check.routes[change.sourceIndex],'agent');
+    assert.equal(change.receipt,revised);
+    assert.deepEqual([change.previousReceipt,change.peerReceiptAtChange],receipts);
+    assert.deepEqual(change.firstChange,{date:changes[0].date,armId:changes[0].armId,field:'valid',from:24,to:32,delta:8});
+    assert.equal(change.examplePair.beforePct,pairs[0].leftPct);
+    assert.equal(change.examplePair.afterPct,pairs[0].rightPct);
+    assert.deepEqual((await read(url,apps.evidenceReader,[],undefined,'lead-checks')).items,again.leadChecks.items);
+    console.log('PASS 仅用项目编号复查订正。模拟查询侧中间日有效线索 24 → 32，三日有效 CPA 涨幅 +3.09% → −5.50%。原手记未改。');
+    await assert.rejects(scan('1',discovered.revision),{code:'HTTP_409'});
+    const rescanned=await scan();
+    assert.deepEqual(rescanned.counts,{matched:1});
+    assert.deepEqual(rescanned.changeCounts,{aligned:1});
+    assert.equal(rescanned.attention,1);
+    assert.match(rescanned.message,/从 24 变为 32/);
+    const changed=await verify(every);
+    assert.deepEqual(changed.differences,['analysis']);
+    assert.deepEqual(changed.current.checks.changeCounts,{aligned:1});
+    const latest=await all();
+    assert.deepEqual(latest.checks,changed.current.checks);
+    assert.equal((await verify(latest)).state,'same_view');
+    console.log('PASS 整段双端核对仅需项目编号。订正前两端看到同一分歧，订正后旧单提示分析变化，新单数值一致。');
     const correction=await verify(current);
     assert.equal(correction.state,'changed');assert.deepEqual(correction.differences,['analysis']);
     assert.equal(correction.current.analysis.state,'matched');
@@ -143,6 +203,9 @@ export async function exchangeDemo(rehearse){
     const {generation}=(await owner(path)).connectors.find(a=>a.id===peer.id);
     await owner(path,{connector:peer.id,enabled:false,generation});
     await assert.rejects(verify(current),{code:'HTTP_401'});
+    await assert.rejects(verify(latest),{code:'HTTP_401'});
+    await assert.rejects(scan(),{code:'HTTP_401'});
+    await assert.rejects(resume(),{code:'HTTP_401'});
     assert.deepEqual(await packet(),refreshed);
     assert.equal((await owner('/api/workspace')).revision,1);
     console.log('PASS 订正后旧核对单提示数据已变，重新核对一致。撤权后第二端不可读，实验与流量未变。');

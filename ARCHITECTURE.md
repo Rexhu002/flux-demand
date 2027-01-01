@@ -81,7 +81,7 @@
 | 可操作的入口 | 事实与计算 | 边界 |
 | --- | --- | --- |
 | [按项目编号接续](scripts/项目分析接入.md#只给项目编号接着做) | [共用索引](server/agent-project-index.mjs) → [客户端](adapters/project/client.mjs) | 同一次读取核验授权、当前共享记录、跟进状态和依据，按类别交错分页。可另查[前期交接](server/project-lineage.mjs)并复核两边版本。无新存储或模型调用。 |
-| [双端接续与两路取数](scripts/双端联调.md) | 授权目录摘要 → [Node 客户端](adapters/project/handoff.mjs)按需复读问题 → [取数路径](server/lead-paths.mjs)与[同源比较](server/lead-comparison.mjs)。共用原应用授权和分析回执 | [双端](tests/project-handoff.test.mjs)、[来源](tests/lead-paths.test.mjs) |
+| [双端接续与两路取数](scripts/双端联调.md) | 授权目录摘要 → [Node 客户端](adapters/project/handoff.mjs)按需复读问题 → [取数路径](server/lead-paths.mjs)与[同源比较](server/lead-comparison.mjs)。共用原应用授权和分析回执。`view=lead-checks` 先按问题分页，复用同一比较函数。`resume --checks` 合并前复验共享目录版本。`handoff --checks` 复用其逐题统计，用 `withIndex=1` 对齐完整回执清单。应用[全段核对](adapters/project/lead-scan.mjs)通过 `span=4` 连读原页码，按同一版本统计并复验 | [按问题接续](tests/project-lead-checks.test.mjs)、[双端](tests/project-handoff.test.mjs)、[来源](tests/lead-paths.test.mjs) |
 | [带回项目材料](scripts/项目分析接入.md#把本轮工作交回项目) | [本地选取](adapters/project/capture.mjs) → [服务端批量接收](server/agent-capture.mjs) → [已有收件与收录](server/agent-memory.mjs) → 项目接续 | 重用 `project_inbox`，一次核对授权与项目版本并整组写入。写入方只能读本应用回执。收录与共享读取独立授权。[集成测试](tests/project-capture.test.mjs) |
 | 项目决定目录 | [决定查询](server/agent-project-index.mjs) → [当前手记与订正](server/project-lineage.mjs) + [同题分析](server/analysis-questions.mjs) | 独立授权，按项目编号读取本段及项目级共享人工决定。按手记当前版分页，证据失效时只显示待核对。旧版上下文仍只取近期五条 |
 | 单条约定的依据 | [追溯](server/review-trace.mjs) → [共享复核材料与精确手记](server/agent-projects.mjs) + [关联分析](server/decision-review.mjs) | 选择单个约定，复用全部比较。返回前共同核验项目、手记、跟进、分析版本及授权。见[单项测试](tests/review-trace.test.mjs)与[关联分析测试](tests/decision-review.test.mjs)。 |

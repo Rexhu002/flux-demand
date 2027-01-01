@@ -331,6 +331,8 @@
 !server/lead-paths.mjs
 !server/lead-comparison.mjs
 !tests/lead-comparison.test.mjs
+!tests/project-lead-checks.test.mjs
+!tests/project-lead-scan.test.mjs
 !tests/lead-paths.test.mjs
 !tests/lead-comparison-fixture.mjs
 !tests/lead-review.test.mjs
@@ -386,6 +388,7 @@
 !adapters/project/contract.mjs
 !adapters/project/client.mjs
 !adapters/project/handoff.mjs
+!adapters/project/lead-scan.mjs
 !adapters/project/inspect.mjs
 !adapters/project/review-changes.mjs
 !adapters/project/review-daily.mjs

@@ -65,7 +65,7 @@ export function workspaceClient({company='default',fetcher=fetch}={}){
       try{options.body=JSON.stringify(body);}catch{invalid();}
     }
     let response;
-    const path=endpoint==='lead-comparison'?'/api/agent/v1/analysis-results':'/api/workspace-'+endpoint;
+    const path=(endpoint==='lead-comparison'||endpoint==='lead-checks')?'/api/agent/v1/analysis-results':'/api/workspace-'+endpoint;
     try{response=await fetcher(path+'?'+query,options);}
     catch{throw new WorkspaceClientError('连接中断，请先核对服务端进度。','network_error');}
     const type=response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
@@ -159,6 +159,26 @@ export function workspaceClient({company='default',fetcher=fetch}={}){
     return request('files',{id,version,...(download?{view:'download'}:{})},undefined,download);
   };
   return {
+    leadChecks:async input=>{
+      const {projectId,page=1,revision}=fields(input,['projectId','page','revision']);
+      const validRevision=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+      if(!positive(projectId)||!positive(page)||page>999999||(page>1||revision!==undefined)&&!validRevision(revision))invalid();
+      const view='lead-checks';
+      const r=await request(view,{view,demandId:projectId,page,...(revision?{revision}:{})});
+      if(r.schemaVersion!==1||r.company!==company||r.view!==view||r.demandId!==String(projectId)||r.method!=='ordinary'||
+        r.requiresHumanDecision!==true||!positive(r.segment)||!r.demandVersion||r.page!==page||!validRevision(r.revision)||
+        revision&&r.revision!==revision||!Number.isSafeInteger(r.total)||r.total<0||!Array.isArray(r.items)||
+        r.state!==(r.total?'available':'no_visible_evidence')||new Set(r.items.map(i=>i?.question?.id)).size!==r.items.length||
+        r.next!==(r.total>8*page?page+1:null)||r.items.length!==Math.max(0,Math.min(8,r.total-8*(page-1)))||
+        r.items.some(i=>!i?.question?.id||!Array.isArray(i.sources)||!positive(i.sourceCount)||
+          !['different','matched','missing_base','waiting','choose','not_comparable','needs_review'].includes(i.state)||
+          (i.sourceCount>2)!==(i.state==='choose')||i.sources.length!==(i.sourceCount>2?0:i.sourceCount)||
+          i.sourceCount===1&&(i.state!=='waiting'||!i.sources[0]?.receipt)||
+          i.sourceCount===2&&(!validLeadPair(i.sources.map(s=>s?.receipt))||i.lineage?.independence!=='unknown')||
+          (['different','matched','missing_base'].includes(i.state)?!i.original?.pairedDays||i.sourceCount!==2:!!i.original)))
+        throw new WorkspaceClientError('未取得当前项目的问题清单，请确认服务版本。','invalid_response');
+      return r;
+    },
     // Optional, read-only comparison of two analysis receipts. Never forward
     // the report, its text, work notes or the user's model conversation.
     compareLeads:async input=>{

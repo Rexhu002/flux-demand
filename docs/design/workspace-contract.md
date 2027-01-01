@@ -54,6 +54,21 @@ node tools/project-rehearsal.mjs --workspace --serve
 
 ## 两路有效线索核对
 
+可选的只读 `await ws.leadChecks({projectId: 1001})` 按项目当前段的普通实验列问题，使用现有管理授权。旧 SDK 继续走 `compareLeads`。本次无必改页面。新入口只反映源回执原范围。**不可用问题摘要替代用户当前筛选后的实验表或周报**。
+
+```js
+const {items, next, revision} = await ws.leadChecks({projectId: 1001});
+const issue = items.find(i => i.state === 'different');
+if (issue) {
+  const receipts = issue.sources.map(s => s.receipt);
+  const result = await ws.compareLeads({report, question: issue.question.id, receipts});
+}
+```
+
+模拟样例的 `issue.original` 含三天、三处差异，`examplePair` 的两侧有效 CPA 涨幅为 −5.5% 与 +26%。真实范围按返回值，不能写死方向或天数。`choose` 不替用户选来源，`waiting` 保留水位。更多结果用 `ws.leadChecks({projectId: 1001, page: next, revision})`。`409` 时重读本题，禁止复用旧数字。详见[读端范围与状态](../../scripts/双端联调.md#从项目编号查本段差异)。
+
+`issue.recentChange` 可选。`issue.original.firstChange` 表示两路当前的首处差异，`issue.recentChange.firstChange` 表示同一路前后变化。后者用 `issue.sources[issue.recentChange.sourceIndex]` 找到来源，用 `examplePair.beforePct` 和 `afterPct` 显示该路同一实验组相对对照组的有效 CPA 涨幅，缺基数时留空。若为 `unavailable` 则仅显示 `message`。旧服务可省略整个字段。重开比较始终用当前 `issue.sources`。详见[订正记录](../../scripts/双端联调.md#如何看出哪一路改了数)。
+
 在已有普通实验报告上调用一次 `await ws.compareLeads({report})`。`report` 为 `ws.analyzeExperiment` 的返回值。新版 SDK 自动给报告带上公司标识。跨公司或无标识的旧报告请先在原公司重开。沿用项目、起止日和排除日，仅传编号和筛选参数。返回后再核对项目版本、分段、版位、分组和配对天数。也可用 `ws.compareLeads({projectId:1})` 直接检查两份回执的原范围。两者均为只读操作。
 
 - 先显示来源和水位。`choose` 时可从同题 `sources` 选两条，以 `receipts:[left.receipt,right.receipt]` 固定左右顺序。不要根据涨幅选回执。
