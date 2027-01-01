@@ -4,6 +4,12 @@
 
 ## 接手顺序
 
+**当前任务**　见 [AGY 全站审计与体验优化](agy-workspace-audit.md)。从包含 [#54 合并提交](https://github.com/Rexhu002/flux-demand/commit/2b254ae6bfe9f1e92853d1a9ceb4e305802080ed) 的最新主干起步，先用模拟项目验证用户路径。核对当前选择时用下方[两路有效线索核对](#两路有效线索核对)，不把原始问题清单当成筛选后的报告。
+
+### 前期集成记录
+
+以下分支已完成当时的交接，保留作历史对照。
+
 1. [开工通知](https://github.com/Rexhu002/flux-demand/issues/44#issuecomment-8141637690)采用 [#45 合入后的 main](https://github.com/Rexhu002/flux-demand/commit/1604d14214d7cd9a1105b493bd9cc3f7c7006862)，已含 #42 的联调修复与 #43 的应用代码。实际开工前核对最新 main，在 #44 登记实际起点、分支和文件范围。
 2. [AGY 已确认分工、应用起点与展示边界](https://github.com/Rexhu002/flux-demand/issues/44#issuecomment-8141350055)。[bbec9ff](https://github.com/Rexhu002/flux-demand/commit/bbec9ff84403384ab737b202a82c023f24755022) 与 [8b019f5](https://github.com/Rexhu002/flux-demand/commit/8b019f5ebe301874d8a52891ac8d8d8c4b680769) 均已推送，作为只读对照。两者改动重叠在 `dist/project-writer.js` 和 `dist/project-space.css`。由 AGY 在唯一前端集成分支选择性移植，不直接合入旧分支。候选项包括 PRD 面板、探索分析、路由切换时关闭弹窗、清理缓存与主题适配。各分支的验证结论只适用于对应提交。
 3. AGY 负责项目空间的对话、表格、周报串联，PRD 修订、版本对比恢复、实验引用核对与 Playwright。重点协调 `dist/project-writer.js`、`dist/project-space.js`。Codex 负责 `server/`、`drizzle/`、`adapters/`、`dist/experiment-core.js` 等共用能力。发布清单由发布维护者协调。

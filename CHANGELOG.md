@@ -1,10 +1,15 @@
 # 流策更新记录
 
-## 开发中 · 两个宿主核对同一份项目进度与取数差异
+## [stable-2b254ae6bfe9](https://github.com/Rexhu002/flux-demand/releases/tag/stable-2b254ae6bfe9) · 按项目找回本段问题与订正记录
 
 - [`resume 1001 --checks`](scripts/双端联调.md#从项目编号查本段差异) 按项目编号同时找回共享进度和本段普通实验的线索差异。不再需要提前知道问题编号。`lead-checks` 可单独分页，数值和来源分开核对。同一来源订正数据后，接手者能看到首个变化日、实验臂和有效 CPA 的前后涨幅。已有 `resume` 和 `compare-leads` 保持原接口。
 - [`lead-checks 1001 --all`](scripts/双端联调.md#核对全段并回到原始依据) 能找到速览首 32 题以外的分歧。返回关注原因、配对日、来源和原页码。数据变更时停止本轮核对，保留原报告与业务配置。修正同一对实验臂金额尾差误报有效 CPA 方向相反的问题。
-- [`handoff`](scripts/双端联调.md) 只读核对当前共享记录，也可指定分析问题。新增 `handoff 1001 --checks`，一次核对本段全部可见的逐日问题回执，逐题结果统计前 32 题。两个宿主分别持有授权。核对单不含正文、SID、取数值或翻页凭据。
+- 在 [#53](https://github.com/Rexhu002/flux-demand/pull/53) 的双端核对上增加 `handoff 1001 --checks`。一次核对本段全部可见的逐日问题回执，逐题结果统计前 32 题。浏览器可按权限用 [`ws.leadChecks`](docs/design/workspace-contract.md#两路有效线索核对) 分页读取。报告仍按用户选中的范围核对。
+- [#54](https://github.com/Rexhu002/flux-demand/pull/54) 没有新增迁移或必填配置。上一个稳定版是下方的 stable-a7f3a92f262d。
+
+## [stable-a7f3a92f262d](https://github.com/Rexhu002/flux-demand/releases/tag/stable-a7f3a92f262d) · 两个宿主核对同一个项目的进度与取数依据
+
+- [`handoff`](scripts/双端联调.md) 只读核对当前共享记录，也可指定分析问题。两个宿主分别持有授权。核对单不含正文、SID、取数值或翻页凭据。
 - 取数应用可按版本登记 Agent 查询或固定代码、有效线索定义、归因和上游。沿用原周报和对照入口。定义或归因冲突时不计算差异，共用来源明确提示，未登记的原有部署保持原格式。
 - 无新增数据库迁移或必填配置。检查 `node adapters/project/check.mjs --exchange`。实际来源独立性须在部署方核实。
 
