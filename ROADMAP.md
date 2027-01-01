@@ -2,23 +2,31 @@
 
 用于安排并行开发，避免两位开发者同时改同一个入口。这里记录已经确认的方向和依赖。实时认领以 [开放的 PR](https://github.com/Rexhu002/flux-demand/pulls) 和 [Issues](https://github.com/Rexhu002/flux-demand/issues) 为准。已交付功能见 [更新记录](CHANGELOG.md)。
 
-## 当前优先 · 同一个项目，换入口继续做
+## 当前优先 · 全站前端审计与体验优化
 
-截至 [#43](https://github.com/Rexhu002/flux-demand/pull/43)，[个人 Workspace](scripts/workspace-v3.md) 已能回看会话、编辑 PRD、核对实验引用。本轮联合复验「复核提醒 → 对话排除一天 → 表格恢复 → 周报引用 → 上游订正」。见[决策 P7](docs/product-decisions.md)、[交互提案与样例](docs/design/one-project.md)和[任务 #44](https://github.com/Rexhu002/flux-demand/issues/44)。下表分别记录模拟验收和仍需现场核对的部分。
+[#53](https://github.com/Rexhu002/flux-demand/releases/tag/stable-a7f3a92f262d)、[#54](https://github.com/Rexhu002/flux-demand/releases/tag/stable-2b254ae6bfe9) 已按序发布。AGY 从包含 [2b254ae](https://github.com/Rexhu002/flux-demand/commit/2b254ae6bfe9f1e92853d1a9ceb4e305802080ed) 的最新主干独立开工。见[可直接转交的任务书](docs/design/agy-workspace-audit.md)和 [#44](https://github.com/Rexhu002/flux-demand/issues/44)。开工状态以 AGY 在 #44 的实际登记为准。
 
-[#44 的分工与验收](CONTRIBUTING.md#前后端协作约定)已对齐。[正式开工](https://github.com/Rexhu002/flux-demand/issues/44#issuecomment-8141637690)以 #45 合入后的 main（`1604d14214d7cd9a1105b493bd9cc3f7c7006862`）为共同起点，包含 #43 应用及协作资料。AGY 已交付两份只读归档的比对线索，前端集成时须核对组别与指标值，详见[接手顺序](docs/design/workspace-contract.md#接手顺序)。
+1. AGY 先用「推荐卡排序」从首页进项目，沿复核约定找到实验，切换对话和表格，比较两路有效线索，保存周报，再验证上游订正与手写内容保留。给出优化前后的操作数、首屏信息与失败恢复证据。
+2. 同步走查全站，按信息丢失、误读风险和操作频率排序。AGY 独立负责设计、页面、同源 SDK 接入、浏览器验收和前端 PR。Codex 维护 SDK 实现、后端、权限、应用适配与共享计算。只在开工、阻塞、交付时同步。
+3. 在同一候选提交复核跨日、换公司和撤权。自动走查结果与人工审计分开记录。两路取数仍需接入方确认真实来源、归因和数据完整性。
+
+## 交付记录 · 同一个项目，换入口继续做
+
+截至 [#43](https://github.com/Rexhu002/flux-demand/pull/43)，[个人 Workspace](scripts/workspace-v3.md) 已能回看会话、编辑 PRD、核对实验引用。前期联合复验「复核提醒 → 对话排除一天 → 表格恢复 → 周报引用 → 上游订正」。见[决策 P7](docs/product-decisions.md)、[交互提案与样例](docs/design/one-project.md)和[任务 #44](https://github.com/Rexhu002/flux-demand/issues/44)。下表分别记录模拟验收和仍需现场核对的部分。
+
+[#44 的分工与验收](CONTRIBUTING.md#前后端协作约定)已对齐。[正式开工](https://github.com/Rexhu002/flux-demand/issues/44#issuecomment-8141637690)以 #45 合入后的 main（`1604d14214d7cd9a1105b493bd9cc3f7c7006862`）为共同起点，包含 #43 应用及协作资料。两份只读归档与集成记录留作[历史参考](docs/design/workspace-contract.md#接手顺序)。
 
 | 顺序 | 要证明什么 | 分工和依赖 |
 | --- | --- | --- |
 | 1A · 对话与页面 | 从任一入口调整后，另一端显示同一范围。周报引用最终选择，后台复核仍按确认条件执行 | AGY 负责页面与浏览器验证，Codex 提供 [SDK 样例](docs/design/workspace-contract.md)和权限边界。复用 #35 的选择和报告计算。已覆盖明确停用、旧服务空态和恢复读取 |
 | 1B · 决定与证据 | 新会话只给项目编号，也能发现多条有效决定、适用段和依据。近期进展不会挤掉决定 | Codex 负责[项目决定目录](scripts/项目分析接入.md#从项目编号找决定)与客户端。模拟两条决定、100 条后续进展通过。单独授权，私人材料不进入共享结果 |
 | 2 · 联合验收 | 关闭网页仍收到有效提醒。打开同一项目再改范围、起草、订正、回看，全程无需重填已有条件 | [联合候选](docs/maintenance/workspace-integration.md)模拟验证通过。项目、分段和版位均无需重选。决定目录与个人草稿相互隔离 |
-| 3A · 换会话继续做 | [#50](https://github.com/Rexhu002/flux-demand/pull/50) 后，除了决定，还需找回未结事项和曾被否定的假设。前期经验与本期分开 | [#51](https://github.com/Rexhu002/flux-demand/pull/51) 已发布[按项目编号接续](scripts/项目分析接入.md#只给项目编号接着做)。本轮增加[两个独立读端核对](scripts/双端联调.md)，覆盖跨页变更、切段和撤权。真实 Codex 与 AGY 宿主待域内复验 |
+| 3A · 换会话继续做 | [#50](https://github.com/Rexhu002/flux-demand/pull/50) 后，除了决定，还需找回未结事项和曾被否定的假设。前期经验与本期分开 | [#51](https://github.com/Rexhu002/flux-demand/pull/51) 已发布[按项目编号接续](scripts/项目分析接入.md#只给项目编号接着做)。后续增加[两个独立读端核对](scripts/双端联调.md)，覆盖跨页变更、切段和撤权。真实 Codex 与 AGY 宿主待域内复验 |
 | 3A · 带回材料 | 本地产出的方案、风险、假设和建议，一次选择后交回原项目。另一位 Agent 只接续人工收录的版本 | [#52](https://github.com/Rexhu002/flux-demand/pull/52) 已发布[本地预览与处理回执](scripts/项目分析接入.md#把本轮工作交回项目)，复用现有人工收件页。[模拟往返](.github/qa/project-capture.cjs)覆盖改写、忽略和重新读取。接入方仍需验证两个实际宿主 |
-| 3B · 核实来源 | 同一问题可否由另一条独立数据路径复算 | Codex 在原有两路比较中增加[来源登记核对](scripts/双端联调.md#如何登记取数路径)，用独立模拟查询与固定代码复验差异。接入方核实真实依赖、去重、归因和出数完成标志。AGY 继续负责页面 |
-| 3C · 只给项目编号 | 接手时直接找到本段哪一题有差异、哪一路待补，以及订正后能否继续使用旧依据 | Codex 提供[本段问题清单](scripts/双端联调.md#从项目编号查本段差异)。依赖 [#53](https://github.com/Rexhu002/flux-demand/pull/53)，两端分开读，也能[一次核对整段回执](scripts/双端联调.md#一次核对整段取数)。同范围订正时，按来源回看首个变化日及有效 CPA 前后涨幅。[全段核对](scripts/双端联调.md#核对全段并回到原始依据)可定位速览以外的差异，并用原版本重开。模拟联调通过，真实宿主与数据依赖待域内验证。AGY 可选用同源只读入口 |
+| 3B · 核实来源 | 同一问题可否由另一条独立数据路径复算 | [#53](https://github.com/Rexhu002/flux-demand/pull/53) 在原有两路比较中增加[来源登记核对](scripts/双端联调.md#如何登记取数路径)，用独立模拟查询与固定代码复验差异。接入方核实真实依赖、去重、归因和出数完成标志。AGY 继续负责页面 |
+| 3C · 只给项目编号 | 接手时直接找到本段哪一题有差异、哪一路待补，以及订正后能否继续使用旧依据 | [#54](https://github.com/Rexhu002/flux-demand/pull/54) 已提供[本段问题清单](scripts/双端联调.md#从项目编号查本段差异)。两端分开读，也能[一次核对整段回执](scripts/双端联调.md#一次核对整段取数)。同范围订正时，按来源回看首个变化日及有效 CPA 前后涨幅。[全段核对](scripts/双端联调.md#核对全段并回到原始依据)可定位速览以外的差异，并用原版本重开。模拟联调通过，真实宿主与数据依赖待域内验证。AGY 可选用同源只读入口 |
 
-**本轮证据和缺口**　[联合复测](https://github.com/Rexhu002/flux-demand/issues/44#issuecomment-8174979057)发现的范围误标、快速勾选丢失和[停用断言](https://github.com/Rexhu002/flux-demand/issues/44#issuecomment-8175442604)已在 #46–#49 的联合分支修正。通过[浏览器演练](.github/qa/project-explorer.cjs)验证同一个项目的决定回查、个人周报重开、订正和两路有效线索核对。两路数据均为模拟，仅证明口径核对、差异呈现和失效处理。接续先沿用明确的项目关联，不自动继承结论。来源独立性和实际归因口径仍需接入方在公司域内核对。
+**前期证据和缺口**　[联合复测](https://github.com/Rexhu002/flux-demand/issues/44#issuecomment-8174979057)发现的范围误标、快速勾选丢失和[停用断言](https://github.com/Rexhu002/flux-demand/issues/44#issuecomment-8175442604)已在 #46–#49 的联合分支修正。通过[浏览器演练](.github/qa/project-explorer.cjs)验证同一个项目的决定回查、个人周报重开、订正和两路有效线索核对。两路数据均为模拟，仅证明口径核对、差异呈现和失效处理。接续先沿用明确的项目关联，不自动继承结论。来源独立性和实际归因口径仍需接入方在公司域内核对。
 
 任务与认领看 Issue，代码和验证看 PR，已确认的理由看产品决策。[前端交接单](HANDOFF.md)记录对应分支，先核对时间和提交。[模块维护记录](docs/maintenance/)补充接入和回退说明。以上文档均不代表部署状态。
 
